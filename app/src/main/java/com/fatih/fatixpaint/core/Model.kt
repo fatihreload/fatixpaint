@@ -23,7 +23,9 @@ class PaintLayer(
     var bitmap: Bitmap,
     var visible: Boolean = true,
     var opacity: Float = 1f,
-    var locked: Boolean = false
+    var locked: Boolean = false,
+    /** true if the bitmap holds (or may hold) drawing; animation cels that were never drawn stay false */
+    var touched: Boolean = true
 ) {
     fun deepCopy(newId: Boolean = false): PaintLayer = PaintLayer(
         id = if (newId) UUID.randomUUID().toString() else id,
@@ -31,7 +33,8 @@ class PaintLayer(
         bitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true),
         visible = visible,
         opacity = opacity,
-        locked = locked
+        locked = locked,
+        touched = touched
     )
 }
 

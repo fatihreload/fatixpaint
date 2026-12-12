@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.PaintLayer
 import com.fatih.fatixpaint.core.PixelOps
 import com.fatih.fatixpaint.core.Tool
@@ -101,7 +102,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
 
-    val exit = { vm.save { vm.release(); onExit() } }
+    val exit = { if (!vm.exporting) vm.save { vm.stopPlay(); vm.release(); onExit() } }
     BackHandler { exit() }
 
     val snackbar = remember { SnackbarHostState() }
@@ -111,6 +112,16 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showLayers by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
+    var showExport by remember { mutableStateOf(false) }
+    var pendingOpts by remember { mutableStateOf<ExportOpts?>(null) }
+    val mp4Launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { uri ->
+        val o = pendingOpts
+        if (uri != null && o != null) vm.exportAnimation(uri, o)
+    }
+    val gifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { uri ->
+        val o = pendingOpts
+        if (uri != null && o != null) vm.exportAnimation(uri, o)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) vm.exportPng(uri)
@@ -143,6 +154,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                             DropdownMenuItem(text = { Text(if (vm.saving) "Saving…" else "Save now") }, onClick = { menu = false; vm.save() })
                             DropdownMenuItem(text = { Text("Fit canvas to screen") }, onClick = { menu = false; vm.fitTick++ })
                             DropdownMenuItem(text = { Text("Export PNG") }, onClick = { menu = false; exportLauncher.launch("${vm.projectName}.png") })
+                            if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
                         }
                     }
                 }
@@ -151,6 +163,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm) }
+            if (vm.isAnim) AnimTimeline(vm)
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(Tool.values().toList()) { t ->
@@ -197,6 +210,15 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         )
     }
     if (showLayers) LayersSheet(vm) { showLayers = false }
+    if (showExport) {
+        ExportDialog(onDismiss = { showExport = false }) { o ->
+            showExport = false
+            pendingOpts = o
+            val base = vm.projectName.ifBlank { "animation" }
+            if (o.format == "gif") gifLauncher.launch("$base.gif") else mp4Launcher.launch("$base.mp4")
+        }
+    }
+    if (vm.exporting) ExportProgressDialog(vm)
 }
 
 @Composable

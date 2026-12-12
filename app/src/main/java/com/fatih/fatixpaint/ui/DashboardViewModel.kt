@@ -34,8 +34,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun create(name: String, w: Int, h: Int, transparent: Boolean, onCreated: (String) -> Unit) = run {
-        onCreated(repo.create(name, "Drawing", w, h, transparent))
+    fun create(name: String, w: Int, h: Int, transparent: Boolean, type: String, fps: Int, onCreated: (String) -> Unit) = run {
+        onCreated(repo.create(name, type, w, h, transparent, fps))
     }
 
     fun rename(p: ProjectEntity, name: String) = run { repo.rename(p.id, name) }

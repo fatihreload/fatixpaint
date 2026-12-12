@@ -89,6 +89,7 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
     val projects by vm.projects.collectAsState()
     val dark by vm.settings.darkMode.collectAsState(initial = true)
     var showNew by remember { mutableStateOf(false) }
+    var showNewAnim by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -133,7 +134,16 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                     Button(onClick = { showNew = true }, Modifier.fillMaxWidth()) { Text("New Drawing") }
                     OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Import .fatixpaint project") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("2D Animation" to "Phase 2", "3D Project" to "Phase 3", "Hybrid 2D+3D" to "Phase 5").forEach { (n, p) ->
+                        Card(
+                            Modifier.weight(1f).clickable { showNewAnim = true },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("New 2D Animation", style = MaterialTheme.typography.labelLarge)
+                                Text("Frame by frame", style = MaterialTheme.typography.labelSmall, color = FxCyan)
+                            }
+                        }
+                        listOf("3D Project" to "Phase 3", "Hybrid 2D+3D" to "Phase 5").forEach { (n, p) ->
                             Card(
                                 Modifier.weight(1f),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -169,9 +179,15 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
     }
 
     if (showNew) {
-        NewProjectDialog(onDismiss = { showNew = false }) { name, w, h, transparent ->
+        NewProjectDialog(onDismiss = { showNew = false }) { name, w, h, transparent, _ ->
             showNew = false
-            vm.create(name, w, h, transparent, onOpen)
+            vm.create(name, w, h, transparent, "Drawing", 12, onOpen)
+        }
+    }
+    if (showNewAnim) {
+        NewProjectDialog(isAnim = true, onDismiss = { showNewAnim = false }) { name, w, h, transparent, fps ->
+            showNewAnim = false
+            vm.create(name, w, h, transparent, "Animation", fps, onOpen)
         }
     }
     renameTarget?.let { t ->
@@ -201,7 +217,7 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                         Switch(dark, { vm.setDark(it) })
                     }
                     Text("Fati-X Paint 0.1.0 (Phase 1: drawing, layers, projects).", style = MaterialTheme.typography.bodySmall)
-                    Text("Not yet available: animation, 3D, video export, tilt sensitivity, blend modes, masks.", style = MaterialTheme.typography.bodySmall)
+                    Text("Not yet available: 3D, audio, camera track, tilt sensitivity, blend modes, masks.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
@@ -249,35 +265,51 @@ private fun ProjectCard(
     }
 }
 
+private val animPresets = listOf(
+    SizePreset("Landscape 960×540", 960, 540),
+    SizePreset("HD 1280×720", 1280, 720),
+    SizePreset("Portrait 540×960", 540, 960),
+    SizePreset("Square 720×720", 720, 720)
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (String, Int, Int, Boolean) -> Unit) {
-    var name by remember { mutableStateOf("Untitled") }
-    var sel by remember { mutableStateOf(0) } // index into presets; presets.size = custom
-    var cw by remember { mutableStateOf("1080") }
-    var ch by remember { mutableStateOf("1080") }
+private fun NewProjectDialog(isAnim: Boolean = false, onDismiss: () -> Unit, onCreate: (String, Int, Int, Boolean, Int) -> Unit) {
+    val ps = if (isAnim) animPresets else presets
+    val maxPixels = if (isAnim) 1_000_000L else 4_194_304L
+    var name by remember { mutableStateOf(if (isAnim) "Animation" else "Untitled") }
+    var sel by remember { mutableStateOf(0) } // index into ps; ps.size = custom
+    var cw by remember { mutableStateOf("960") }
+    var ch by remember { mutableStateOf("540") }
     var transparent by remember { mutableStateOf(false) }
-    val custom = sel == presets.size
-    val w = if (custom) cw.toIntOrNull() ?: 0 else presets[sel].w
-    val h = if (custom) ch.toIntOrNull() ?: 0 else presets[sel].h
-    val valid = w in 64..4096 && h in 64..4096 && w.toLong() * h <= 4_194_304L
+    var fps by remember { mutableStateOf(12) }
+    val custom = sel == ps.size
+    val w = if (custom) cw.toIntOrNull() ?: 0 else ps[sel].w
+    val h = if (custom) ch.toIntOrNull() ?: 0 else ps[sel].h
+    val valid = w in 64..4096 && h in 64..4096 && w.toLong() * h <= maxPixels
 
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("New Drawing") },
+        onDismissRequest = onDismiss, title = { Text(if (isAnim) "New 2D Animation" else "New Drawing") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 Text("Canvas size", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    presets.forEachIndexed { i, p -> FilterChip(sel == i, { sel = i }, label = { Text(p.label) }) }
-                    FilterChip(custom, { sel = presets.size }, label = { Text("Custom") })
+                    ps.forEachIndexed { i, p -> FilterChip(sel == i, { sel = i }, label = { Text(p.label) }) }
+                    FilterChip(custom, { sel = ps.size }, label = { Text("Custom") })
                 }
                 if (custom) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(cw, { cw = it.filter(Char::isDigit).take(4) }, Modifier.width(110.dp), label = { Text("Width") }, singleLine = true)
                         OutlinedTextField(ch, { ch = it.filter(Char::isDigit).take(4) }, Modifier.width(110.dp), label = { Text("Height") }, singleLine = true)
                     }
-                    if (!valid) Text("Use 64–4096 px per side, max 4,194,304 pixels total (e.g. 2048×2048).", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (!valid) Text("Use 64–4096 px per side, max $maxPixels pixels in total.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (isAnim) {
+                    Text("Frame rate", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        com.fatih.fatixpaint.core.FPS_PRESETS.forEach { f -> FilterChip(fps == f, { fps = f }, label = { Text("$f FPS") }) }
+                    }
                 }
                 Text("Background", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -286,7 +318,7 @@ private fun NewProjectDialog(onDismiss: () -> Unit, onCreate: (String, Int, Int,
                 }
             }
         },
-        confirmButton = { TextButton(enabled = valid, onClick = { onCreate(name.trim().ifBlank { "Untitled" }, w, h, transparent) }) { Text("Create") } },
+        confirmButton = { TextButton(enabled = valid, onClick = { onCreate(name.trim().ifBlank { "Untitled" }, w, h, transparent, fps) }) { Text("Create") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

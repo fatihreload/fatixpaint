@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.os.SystemClock
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -20,11 +23,19 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fatih.fatixpaint.FatiXApp
+import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.ExportOpts
+import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
 import com.fatih.fatixpaint.core.PixelOps
 import com.fatih.fatixpaint.core.Tool
+import com.fatih.fatixpaint.data.GifExporter
+import com.fatih.fatixpaint.data.Mp4Exporter
 import com.fatih.fatixpaint.data.ProjectEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,6 +105,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 doc = lp.doc
                 maxUndo = (48L * 1024 * 1024 / (lp.doc.width.toLong() * lp.doc.height * 4)).toInt().coerceIn(3, 12)
                 activeLayerIndex = lp.doc.activeLayer.coerceIn(0, lp.doc.layers.size - 1)
+                lp.anim?.let { a ->
+                    animFrames = a.frames
+                    isAnim = true
+                    fps = a.fps
+                    onionEnabled = a.onionEnabled
+                    onionPrev = a.onionPrev
+                    onionNext = a.onionNext
+                    onionOpacity = a.onionOpacity
+                    boundFrame = -1
+                    bindFrame(a.current)
+                }
                 loaded = true
             } catch (t: Throwable) {
                 error = "Could not open project: ${t.message}"
@@ -106,13 +128,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val e = entity
         if (d == null || e == null) { onDone(); return }
         autosaveJob?.cancel()
+        if (isAnim) flushCurrent()
+        val touchedIds = d.layers.filter { it.touched }.map { it.id }.toSet()
         val snap = d.snapshot()
         snap.activeLayer = activeLayerIndex
+        val animSnap = if (isAnim) buildAnimSnap(snap, touchedIds) else null
         val name = projectName
         viewModelScope.launch {
             saving = true
             try {
-                repo.save(e.copy(name = name), snap)
+                repo.save(e.copy(name = name), snap, animSnap)
                 dirty = false
             } catch (t: Throwable) {
                 error = "Save failed: ${t.message}"
@@ -124,7 +149,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun markDirty() {
+    private fun markDirty(touch: Boolean = true) {
+        if (touch) {
+            doc?.layers?.getOrNull(activeLayerIndex)?.touched = true
+            framesTick++
+        }
         dirty = true
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
@@ -135,6 +164,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun release() {
         autosaveJob?.cancel()
+        playJob?.cancel()
+        exportJob?.cancel()
+        playing = false
         undoStack.forEach { it.bitmap.recycle() }
         redoStack.forEach { it.bitmap.recycle() }
         undoStack.clear(); redoStack.clear()
@@ -249,6 +281,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun beginStroke(x: Float, y: Float, p: Float): Boolean {
         val d = doc ?: return false
+        if (playing || exporting) return false
         val layer = d.layers.getOrNull(activeLayerIndex) ?: return false
         if (layer.locked || !layer.visible) {
             message = "Active layer is locked or hidden"
@@ -370,6 +403,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun tapTool(x: Float, y: Float) {
         val d = doc ?: return
+        if (playing || exporting) return
         when (tool) {
             Tool.FILL -> {
                 val layer = d.layers.getOrNull(activeLayerIndex) ?: return
@@ -417,8 +451,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addLayer() {
         val d = doc ?: return
+        if (busy()) return
         if (d.layers.size >= maxLayers) { message = "Layer limit reached for this canvas size ($maxLayers)"; return }
-        val l = PaintLayer(name = "Layer ${d.layers.size + 1}", bitmap = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888))
+        val l = PaintLayer(name = "Layer ${d.layers.size + 1}", bitmap = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888), touched = !isAnim)
         d.layers.add(activeLayerIndex + 1, l)
         activeLayerIndex += 1
         layersChanged()
@@ -426,14 +461,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteLayer(i: Int) {
         val d = doc ?: return
+        if (busy()) return
         if (d.layers.size <= 1) { message = "A project needs at least one layer"; return }
-        d.layers.removeAt(i).bitmap.let { /* GC frees; undo entries for it are skipped */ }
+        val removed = d.layers.removeAt(i)
+        animFrames.forEach { it.cels.remove(removed.id) }
         activeLayerIndex = activeLayerIndex.coerceIn(0, d.layers.size - 1).let { if (i <= it && it > 0) it - 1 else it }
         layersChanged()
     }
 
     fun duplicateLayer(i: Int) {
         val d = doc ?: return
+        if (isAnim) { message = "Not available in animation projects yet"; return }
         if (d.layers.size >= maxLayers) { message = "Layer limit reached for this canvas size ($maxLayers)"; return }
         val c = d.layers[i].deepCopy(newId = true).also { it.name = "${it.name} copy" }
         d.layers.add(i + 1, c)
@@ -443,6 +481,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moveLayer(i: Int, delta: Int) {
         val d = doc ?: return
+        if (busy()) return
         val j = i + delta
         if (j !in d.layers.indices) return
         val l = d.layers.removeAt(i)
@@ -453,6 +492,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun mergeDown(i: Int) {
         val d = doc ?: return
+        if (isAnim) { message = "Not available in animation projects yet"; return }
         if (i <= 0) { message = "No layer below to merge into"; return }
         val up = d.layers[i]
         val low = d.layers[i - 1]
@@ -474,6 +514,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- rendering ----------
 
+    private val onionPaint = Paint()
+
+    private fun drawOnion(c: Canvas, f: Frame, color: Int, alpha: Float) {
+        val d = doc ?: return
+        val r = ((color shr 16) and 0xFF).toFloat()
+        val g = ((color shr 8) and 0xFF).toFloat()
+        val b = (color and 0xFF).toFloat()
+        val cm = ColorMatrix(floatArrayOf(
+            0f, 0f, 0f, 0f, r,
+            0f, 0f, 0f, 0f, g,
+            0f, 0f, 0f, 0f, b,
+            0f, 0f, 0f, alpha, 0f
+        ))
+        onionPaint.colorFilter = ColorMatrixColorFilter(cm)
+        onionPaint.isFilterBitmap = true
+        d.layers.forEach { l ->
+            if (!l.visible) return@forEach
+            val cel = f.cels[l.id] ?: return@forEach
+            c.drawBitmap(cel, 0f, 0f, onionPaint)
+        }
+    }
+
     fun renderTo(c: Canvas, viewScale: Float) {
         val d = doc ?: return
         val w = d.width.toFloat()
@@ -484,16 +546,277 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             fillPaint.color = d.background
             c.drawRect(0f, 0f, w, h, fillPaint)
         }
+        if (isAnim && onionEnabled && !playing) {
+            for (k in onionPrev downTo 1) {
+                animFrames.getOrNull(boundFrame - k)?.let { drawOnion(c, it, 0xFFFF5A5A.toInt(), onionOpacity * (1f - (k - 1) * 0.25f)) }
+            }
+            for (k in 1..onionNext) {
+                animFrames.getOrNull(boundFrame + k)?.let { drawOnion(c, it, 0xFF4ADE80.toInt(), onionOpacity * (1f - (k - 1) * 0.25f)) }
+            }
+        }
         layerPaint.isFilterBitmap = viewScale < 2f
         d.layers.forEach { l ->
             if (!l.visible) return@forEach
+            val bmp: Bitmap? = if (isAnim && playing) animFrames.getOrNull(currentFrame)?.cels?.get(l.id) else l.bitmap
+            if (bmp == null) return@forEach
             layerPaint.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
-            c.drawBitmap(l.bitmap, 0f, 0f, layerPaint)
+            c.drawBitmap(bmp, 0f, 0f, layerPaint)
             if (strokeActive && l === strokeLayer && tool != Tool.ERASER) {
                 strokeBitmap?.let {
                     layerPaint.alpha = (l.opacity * overlayAlpha() * 255f).roundToInt().coerceIn(0, 255)
                     c.drawBitmap(it, 0f, 0f, layerPaint)
                 }
+            }
+        }
+    }
+
+    // ---------- 2D animation ----------
+
+    var isAnim by mutableStateOf(false); private set
+    var animFrames: MutableList<Frame> = mutableListOf(); private set
+    var currentFrame by mutableIntStateOf(0); private set
+    private var boundFrame = -1
+    var fps by mutableIntStateOf(12)
+    var loop by mutableStateOf(true)
+    var playing by mutableStateOf(false); private set
+    var framesTick by mutableIntStateOf(0); private set
+    var onionEnabled by mutableStateOf(true)
+    var onionPrev by mutableIntStateOf(1)
+    var onionNext by mutableIntStateOf(1)
+    var onionOpacity by mutableFloatStateOf(0.35f)
+    var exporting by mutableStateOf(false); private set
+    var exportProgress by mutableFloatStateOf(0f); private set
+    private var playJob: Job? = null
+    private var exportJob: Job? = null
+
+    private fun busy(): Boolean {
+        if (playing || exporting) { message = "Stop playback/export first"; return true }
+        return false
+    }
+
+    private fun flushCurrent() {
+        val d = doc ?: return
+        val f = animFrames.getOrNull(boundFrame) ?: return
+        d.layers.forEach { l -> if (l.touched) f.cels[l.id] = l.bitmap }
+    }
+
+    private fun clearUndo() {
+        undoStack.forEach { it.bitmap.recycle() }
+        redoStack.forEach { it.bitmap.recycle() }
+        undoStack.clear()
+        redoStack.clear()
+        refreshUndoFlags()
+    }
+
+    private fun bindFrame(i: Int) {
+        val d = doc ?: return
+        flushCurrent()
+        val idx = i.coerceIn(0, animFrames.size - 1)
+        val f = animFrames[idx]
+        d.layers.forEach { l ->
+            val cel = f.cels[l.id]
+            if (cel != null) {
+                l.bitmap = cel
+                l.touched = true
+            } else {
+                l.bitmap = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888)
+                l.touched = false
+            }
+        }
+        boundFrame = idx
+        currentFrame = idx
+        clearUndo()
+        revision++
+        framesTick++
+    }
+
+    private fun memoryOk(): Boolean {
+        val d = doc ?: return false
+        val used = animFrames.sumOf { f -> f.cels.values.sumOf { it.allocationByteCount.toLong() } }
+        val perFrame = d.width.toLong() * d.height * 4 * d.layers.size
+        if (used + perFrame > Runtime.getRuntime().maxMemory() * 0.5) {
+            message = "Memory limit reached: use fewer frames/tracks or a smaller canvas"
+            return false
+        }
+        return true
+    }
+
+    private fun buildAnimSnap(snap: PaintDocument, touchedIds: Set<String>): AnimInfo {
+        val frames = animFrames.mapIndexed { i, f ->
+            if (i == boundFrame) {
+                val m = HashMap<String, Bitmap>()
+                snap.layers.forEach { sl -> if (sl.id in touchedIds) m[sl.id] = sl.bitmap }
+                Frame(f.id, f.hold, m)
+            } else Frame(f.id, f.hold, f.cels)
+        }.toMutableList()
+        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity)
+    }
+
+    fun frameHasContent(i: Int): Boolean {
+        val f = animFrames.getOrNull(i) ?: return false
+        return f.cels.isNotEmpty() || (i == boundFrame && doc?.layers?.any { it.touched } == true)
+    }
+
+    fun selectFrame(i: Int) {
+        if (exporting) return
+        if (playing) stopPlay()
+        if (i == boundFrame) { currentFrame = i; return }
+        bindFrame(i)
+    }
+
+    fun addFrame() {
+        if (busy() || !memoryOk()) return
+        flushCurrent()
+        val at = boundFrame + 1
+        animFrames.add(at, Frame())
+        boundFrame = -1
+        bindFrame(at)
+        markDirty(false)
+    }
+
+    fun duplicateFrame() {
+        if (busy() || !memoryOk()) return
+        flushCurrent()
+        val src = animFrames[boundFrame]
+        val nf = Frame(hold = src.hold)
+        src.cels.forEach { (k, v) -> nf.cels[k] = v.copy(Bitmap.Config.ARGB_8888, true) }
+        val at = boundFrame + 1
+        animFrames.add(at, nf)
+        boundFrame = -1
+        bindFrame(at)
+        markDirty(false)
+    }
+
+    fun deleteFrame() {
+        if (busy()) return
+        if (animFrames.size <= 1) { message = "An animation needs at least one frame"; return }
+        flushCurrent()
+        val i = boundFrame
+        animFrames.removeAt(i)
+        boundFrame = -1
+        bindFrame(minOf(i, animFrames.size - 1))
+        markDirty(false)
+    }
+
+    fun moveFrame(delta: Int) {
+        if (busy()) return
+        val i = boundFrame
+        val j = i + delta
+        if (j !in animFrames.indices) return
+        flushCurrent()
+        val f = animFrames.removeAt(i)
+        animFrames.add(j, f)
+        boundFrame = -1
+        bindFrame(j)
+        markDirty(false)
+    }
+
+    fun changeHold(delta: Int) {
+        if (busy()) return
+        animFrames.getOrNull(boundFrame)?.let { it.hold = (it.hold + delta).coerceIn(1, 24) }
+        framesTick++
+        markDirty(false)
+    }
+
+    fun setFramerate(v: Int) { fps = v; markDirty(false) }
+    fun onionChanged() { revision++; markDirty(false) }
+
+    fun togglePlay() { if (playing) stopPlay() else startPlay() }
+
+    private fun startPlay() {
+        if (!isAnim || exporting || strokeActive) return
+        flushCurrent()
+        playing = true
+        playJob = viewModelScope.launch {
+            var i = currentFrame
+            var next = SystemClock.elapsedRealtime()
+            while (true) {
+                currentFrame = i
+                revision++
+                next += animFrames[i].hold * 1000L / fps
+                val wait = next - SystemClock.elapsedRealtime()
+                if (wait > 0) delay(wait)
+                i++
+                if (i >= animFrames.size) {
+                    if (loop) i = 0 else break
+                }
+            }
+            stopPlay()
+        }
+    }
+
+    fun stopPlay() {
+        if (!playing) return
+        playJob?.cancel()
+        playing = false
+        bindFrame(currentFrame)
+    }
+
+    private fun renderFrame(d: PaintDocument, f: Frame, w: Int, h: Int, forceOpaque: Boolean): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val bg = if ((d.background ushr 24) == 0) (if (forceOpaque) Color.WHITE else 0) else d.background
+        if ((bg ushr 24) != 0) c.drawColor(bg)
+        c.scale(w / d.width.toFloat(), h / d.height.toFloat())
+        val p = Paint(Paint.FILTER_BITMAP_FLAG)
+        d.layers.forEach { l ->
+            if (!l.visible) return@forEach
+            val cel = f.cels[l.id] ?: return@forEach
+            p.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
+            c.drawBitmap(cel, 0f, 0f, p)
+        }
+        return bmp
+    }
+
+    fun cancelExport() { exportJob?.cancel() }
+
+    fun exportAnimation(uri: Uri, o: ExportOpts) {
+        val d = doc ?: return
+        if (!isAnim || playing || exporting) return
+        flushCurrent()
+        val frames = animFrames.toList()
+        val fpsNow = fps
+        exportJob = viewModelScope.launch {
+            exporting = true
+            exportProgress = 0f
+            val app = getApplication<Application>()
+            val tmp = File(app.cacheDir, "export_tmp.${o.format}")
+            try {
+                withContext(Dispatchers.Default) {
+                    val th0 = if (o.height == 0) d.height else o.height
+                    var tw = (d.width.toFloat() * th0 / d.height).roundToInt()
+                    var th = th0
+                    tw = (tw / 2) * 2
+                    th = (th / 2) * 2
+                    if (tw < 2) tw = 2
+                    if (th < 2) th = 2
+                    val mp4 = o.format == "mp4"
+                    val render = { i: Int -> renderFrame(d, frames[i], tw, th, mp4) }
+                    if (!mp4) {
+                        val delays = IntArray(frames.size) { (frames[it].hold * 100f / fpsNow).roundToInt() }
+                        GifExporter.export(tmp, tw, th, (d.background ushr 24) == 0, delays, render, { exportProgress = it }, { !isActive })
+                    } else {
+                        val seq = ArrayList<Int>()
+                        frames.forEachIndexed { i, f -> repeat(f.hold) { seq.add(i) } }
+                        val bpp = when (o.quality) { 0 -> 0.05f; 2 -> 0.2f; else -> 0.1f }
+                        val bitrate = (tw.toFloat() * th * fpsNow * bpp).toInt().coerceIn(500_000, 40_000_000)
+                        Mp4Exporter.export(tmp, tw, th, fpsNow, bitrate, seq.toIntArray(), render, { exportProgress = it }, { !isActive })
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri, "w").use { out ->
+                        requireNotNull(out) { "Cannot write to the selected location" }
+                        tmp.inputStream().use { it.copyTo(out) }
+                    }
+                }
+                message = "Animation exported"
+            } catch (e: CancellationException) {
+                message = "Export cancelled"
+            } catch (t: Throwable) {
+                error = "Export failed: ${t.message}"
+            } finally {
+                exporting = false
+                tmp.delete()
             }
         }
     }

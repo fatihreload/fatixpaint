@@ -1,4 +1,4 @@
-# Fati-X Paint (Phase 1 – Foundation)
+# Fati-X Paint (Phase 2 – 2D Animation)
 
 Android drawing studio by Fatih. Package `com.fatih.fatixpaint`, minSdk 26, Kotlin + Jetpack Compose, MVVM, Room, DataStore.
 App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated from it).
@@ -10,8 +10,18 @@ App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated f
 - Project format `.fatixpaint` (ZIP: manifest.json v1 + one PNG per layer + thumbnail), atomic writes, autosave (2.5 s after edits, and when the app goes to background), PNG export.
 - GitHub Actions: `.github/workflows/android.yml`.
 
+## Added in Phase 2
+- New 2D Animation project (canvas presets up to 1280×720, FPS presets 12/15/24/30/60, project format v2 with per-frame cels).
+- Frame timeline: add, duplicate, delete, reorder, select, hold (1–24 ticks), timeline zoom; layers act as animation tracks shared by all frames.
+- Onion skin: previous (red) / next (green) frames, 0–3 each, adjustable opacity.
+- Playback with loop and live FPS; autosave of all frames.
+- Export: MP4 (H.264 via MediaCodec) and animated GIF, with resolution/quality choice, progress and cancel.
+
+### Phase 2 limits
+No audio track, camera track, keyframe markers, frame interpolation or exposure-sheet view yet; per-frame undo only (history is cleared when you switch frames); layer duplicate/merge are disabled in animation projects; GIF timing is rounded to 1/100 s; timeline cells show numbers, not thumbnails; no transparent MP4; interrupted-export recovery is not implemented (an interrupted export just leaves no file).
+
 ## Not implemented yet (honest list)
-Animation (Phase 2), 3D (3–4), hybrid (5), MP4/GIF export, blend modes, masks, clipping, alpha lock, text/vector/group layers, shapes/curves/selection/transform/gradient/smudge/blur/watercolor/oil/crayon tools, symmetry, grid, canvas rotation, tilt sensitivity, templates, tutorials. Layer add/delete/reorder are not undoable. **This code has not been compiled or run on a device yet** – the first GitHub Actions run is the first real build; fix any compile errors it reports before continuing.
+3D (3–4), hybrid (5), MP4/GIF export, blend modes, masks, clipping, alpha lock, text/vector/group layers, shapes/curves/selection/transform/gradient/smudge/blur/watercolor/oil/crayon tools, symmetry, grid, canvas rotation, tilt sensitivity, templates, tutorials. Layer add/delete/reorder are not undoable. **This code has not been compiled or run on a device yet** – the first GitHub Actions run is the first real build; fix any compile errors it reports before continuing.
 
 ## Build
 Push to GitHub; the workflow installs JDK 17, Android SDK 34 and Gradle 8.9 (AGP 8.5.2, Kotlin 1.9.24, Compose compiler 1.5.14, KSP 1.9.24-1.0.20), compiles, runs unit tests and builds the debug APK (artifact `FatiXPaint-debug-apk`).

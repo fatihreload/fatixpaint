@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
 import org.json.JSONArray
@@ -18,45 +20,66 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * .fatixpaint = ZIP archive:
- *   manifest.json        (formatVersion, canvas, layers[])
- *   layers/<id>.png      (one PNG per layer)
- *   thumbnail.png        (preview)
+ * .fatixpaint = ZIP archive.
+ *  v1 (drawing):   manifest.json, layers/<id>.png, thumbnail.png
+ *  v2 (animation): manifest.json (+ "animation" block), frames/<frameId>/<trackId>.png, thumbnail.png
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 1
+    const val VERSION = 2
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
     class Meta(val id: String, val name: String, val type: String, val createdAt: Long, val modifiedAt: Long)
-    class Loaded(val meta: Meta, val doc: PaintDocument)
+    class Loaded(val meta: Meta, val doc: PaintDocument, val anim: AnimInfo? = null)
 
-    fun write(out: OutputStream, meta: Meta, doc: PaintDocument, thumb: Bitmap?) {
+    fun write(out: OutputStream, meta: Meta, doc: PaintDocument, thumb: Bitmap?, anim: AnimInfo? = null) {
         val zip = ZipOutputStream(BufferedOutputStream(out))
         zip.setLevel(1)
         val layersJson = JSONArray()
         for (l in doc.layers) {
-            layersJson.put(
-                JSONObject().put("id", l.id).put("name", l.name).put("visible", l.visible)
-                    .put("opacity", l.opacity.toDouble()).put("locked", l.locked)
-                    .put("file", "layers/${l.id}.png")
-            )
+            val lj = JSONObject().put("id", l.id).put("name", l.name).put("visible", l.visible)
+                .put("opacity", l.opacity.toDouble()).put("locked", l.locked)
+            if (anim == null) lj.put("file", "layers/${l.id}.png")
+            layersJson.put(lj)
         }
         val m = JSONObject()
-            .put("formatVersion", VERSION).put("app", "Fati-X Paint")
+            .put("formatVersion", if (anim != null) 2 else 1).put("app", "Fati-X Paint")
             .put("id", meta.id).put("name", meta.name).put("type", meta.type)
             .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
             .put("width", doc.width).put("height", doc.height)
             .put("background", doc.background).put("activeLayer", doc.activeLayer)
             .put("layers", layersJson)
+        if (anim != null) {
+            val fa = JSONArray()
+            for (f in anim.frames) {
+                val ca = JSONArray()
+                for (l in doc.layers) if (f.cels.containsKey(l.id)) {
+                    ca.put(JSONObject().put("track", l.id).put("file", "frames/${f.id}/${l.id}.png"))
+                }
+                fa.put(JSONObject().put("id", f.id).put("hold", f.hold).put("cels", ca))
+            }
+            m.put("animation", JSONObject().put("fps", anim.fps).put("current", anim.current)
+                .put("onionEnabled", anim.onionEnabled).put("onionPrev", anim.onionPrev)
+                .put("onionNext", anim.onionNext).put("onionOpacity", anim.onionOpacity.toDouble())
+                .put("frames", fa))
+        }
         zip.putNextEntry(ZipEntry(MANIFEST))
         zip.write(m.toString().toByteArray(Charsets.UTF_8))
         zip.closeEntry()
-        for (l in doc.layers) {
-            zip.putNextEntry(ZipEntry("layers/${l.id}.png"))
-            if (!l.bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for ${l.name}")
-            zip.closeEntry()
+        if (anim == null) {
+            for (l in doc.layers) {
+                zip.putNextEntry(ZipEntry("layers/${l.id}.png"))
+                if (!l.bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for ${l.name}")
+                zip.closeEntry()
+            }
+        } else {
+            for (f in anim.frames) for (l in doc.layers) {
+                val cel = f.cels[l.id] ?: continue
+                zip.putNextEntry(ZipEntry("frames/${f.id}/${l.id}.png"))
+                if (!cel.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for a frame cel")
+                zip.closeEntry()
+            }
         }
         if (thumb != null) {
             zip.putNextEntry(ZipEntry(THUMB))
@@ -99,6 +122,22 @@ object ProjectFormat {
         return null
     }
 
+    private fun decode(bytes: ByteArray, w: Int, h: Int, what: String): Bitmap {
+        val opts = BitmapFactory.Options().apply {
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            ?: throw IOException("Image is corrupt: $what")
+        if (bmp.width != w || bmp.height != h || !bmp.isMutable) {
+            val fixed = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            Canvas(fixed).drawBitmap(bmp, 0f, 0f, null)
+            bmp.recycle()
+            bmp = fixed
+        }
+        return bmp
+    }
+
     fun read(input: InputStream): Loaded {
         val entries = HashMap<String, ByteArray>()
         ZipInputStream(BufferedInputStream(input)).use { z ->
@@ -114,21 +153,13 @@ object ProjectFormat {
         val w = m.getInt("width")
         val h = m.getInt("height")
         val arr = m.getJSONArray("layers")
+        val an = m.optJSONObject("animation")
         val layers = mutableListOf<PaintLayer>()
         for (i in 0 until arr.length()) {
             val lj = arr.getJSONObject(i)
-            val bytes = entries[lj.getString("file")] ?: throw IOException("Layer data missing: ${lj.optString("name")}")
-            val opts = BitmapFactory.Options().apply {
-                inMutable = true
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                ?: throw IOException("Layer image is corrupt: ${lj.optString("name")}")
-            if (bmp.width != w || bmp.height != h || !bmp.isMutable) {
-                val fixed = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                Canvas(fixed).drawBitmap(bmp, 0f, 0f, null)
-                bmp.recycle()
-                bmp = fixed
+            val bmp = if (an != null) Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) else {
+                val bytes = entries[lj.getString("file")] ?: throw IOException("Layer data missing: ${lj.optString("name")}")
+                decode(bytes, w, h, lj.optString("name"))
             }
             layers.add(
                 PaintLayer(
@@ -143,6 +174,31 @@ object ProjectFormat {
         val doc = PaintDocument(w, h, m.optInt("background", Color.WHITE), layers, m.optInt("activeLayer", 0).coerceIn(0, layers.size - 1))
         val meta = Meta(m.optString("id"), m.optString("name", "Untitled"), m.optString("type", "Drawing"),
             m.optLong("createdAt"), m.optLong("modifiedAt"))
-        return Loaded(meta, doc)
+        var anim: AnimInfo? = null
+        if (an != null) {
+            val frames = mutableListOf<Frame>()
+            val fa = an.getJSONArray("frames")
+            for (i in 0 until fa.length()) {
+                val fj = fa.getJSONObject(i)
+                val f = Frame(fj.getString("id"), fj.optInt("hold", 1).coerceIn(1, 99))
+                val ca = fj.getJSONArray("cels")
+                for (k in 0 until ca.length()) {
+                    val cj = ca.getJSONObject(k)
+                    val bytes = entries[cj.getString("file")] ?: throw IOException("Frame ${i + 1} image missing")
+                    f.cels[cj.getString("track")] = decode(bytes, w, h, "frame ${i + 1}")
+                }
+                frames.add(f)
+            }
+            if (frames.isEmpty()) frames.add(Frame())
+            anim = AnimInfo(
+                fps = an.optInt("fps", 12).coerceIn(1, 60), frames = frames,
+                current = an.optInt("current", 0).coerceIn(0, frames.size - 1),
+                onionEnabled = an.optBoolean("onionEnabled", true),
+                onionPrev = an.optInt("onionPrev", 1).coerceIn(0, 3),
+                onionNext = an.optInt("onionNext", 1).coerceIn(0, 3),
+                onionOpacity = an.optDouble("onionOpacity", 0.35).toFloat().coerceIn(0.05f, 0.9f)
+            )
+        }
+        return Loaded(meta, doc, anim)
     }
 }

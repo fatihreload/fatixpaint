@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
 import kotlinx.coroutines.Dispatchers
@@ -33,23 +35,24 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
 
     fun load(id: String): ProjectFormat.Loaded = file(id).inputStream().use { ProjectFormat.read(it) }
 
-    suspend fun create(name: String, type: String, w: Int, h: Int, transparent: Boolean): String =
+    suspend fun create(name: String, type: String, w: Int, h: Int, transparent: Boolean, fps: Int = 12): String =
         withContext(Dispatchers.IO) {
             val id = UUID.randomUUID().toString()
             val bg = if (transparent) 0 else Color.WHITE
             val doc = PaintDocument(w, h, bg, mutableListOf(PaintLayer(name = "Layer 1", bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888))))
             val now = System.currentTimeMillis()
             try {
-                write(ProjectEntity(id, name, type, w, h, now, now, "New"), doc)
+                val anim = if (type == "Animation") AnimInfo(fps, mutableListOf(Frame())) else null
+                write(ProjectEntity(id, name, type, w, h, now, now, "New"), doc, anim)
             } finally {
                 doc.recycle()
             }
             id
         }
 
-    suspend fun save(e: ProjectEntity, doc: PaintDocument) = withContext(Dispatchers.IO) { write(e, doc) }
+    suspend fun save(e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null) = withContext(Dispatchers.IO) { write(e, doc, anim) }
 
-    private suspend fun write(e: ProjectEntity, doc: PaintDocument) {
+    private suspend fun write(e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null) {
         mutex.withLock {
             val now = System.currentTimeMillis()
             val meta = ProjectFormat.Meta(e.id, e.name, e.type, e.createdAt, now)
@@ -57,7 +60,7 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
             try {
                 val target = file(e.id)
                 val tmp = File(dir, "${e.id}.tmp")
-                tmp.outputStream().use { ProjectFormat.write(it, meta, doc, thumb) }
+                tmp.outputStream().use { ProjectFormat.write(it, meta, doc, thumb, anim) }
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 thumbFile(e.id).outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 90, it) }
             } finally {

@@ -15,6 +15,11 @@ import androidx.compose.ui.Modifier
 import com.fatih.fatixpaint.ui.DashboardScreen
 import com.fatih.fatixpaint.ui.EditorScreen
 import com.fatih.fatixpaint.ui.FatiXTheme
+import com.fatih.fatixpaint.ui.Scene3DScreen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,7 +35,12 @@ class MainActivity : ComponentActivity() {
                     if (id == null) {
                         DashboardScreen(onOpen = { openId = it; session++ })
                     } else {
-                        EditorScreen(projectId = id, session = session, onExit = { openId = null })
+                        val type by produceState<String?>(null, id) { value = app.repository.get(id)?.type ?: "Drawing" }
+                        when (type) {
+                            null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            "3D" -> Scene3DScreen(projectId = id, session = session, onExit = { openId = null })
+                            else -> EditorScreen(projectId = id, session = session, onExit = { openId = null })
+                        }
                     }
                 }
             }

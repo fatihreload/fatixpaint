@@ -1,0 +1,227 @@
+package com.fatih.fatixpaint.core
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.opengl.Matrix
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class MeshKind(val label: String) {
+    CUBE("Cube"), SPHERE("Sphere"), CYLINDER("Cylinder"), CONE("Cone"), PLANE("Plane"), TORUS("Torus")
+}
+
+class Material3D(
+    var color: Int = 0xFF8B5CF6.toInt(),
+    var roughness: Float = 0.5f,
+    var metallic: Float = 0f,
+    var emission: Float = 0f,
+    var alpha: Float = 1f,
+    var texture: String? = null
+)
+
+class SceneObject(
+    val id: String = UUID.randomUUID().toString(),
+    var name: String,
+    val kind: MeshKind,
+    val pos: FloatArray = floatArrayOf(0f, 0f, 0f),
+    val rot: FloatArray = floatArrayOf(0f, 0f, 0f),
+    val scale: FloatArray = floatArrayOf(1f, 1f, 1f),
+    var visible: Boolean = true,
+    val material: Material3D = Material3D()
+)
+
+class SceneLight(
+    var yaw: Float = 40f,
+    var pitch: Float = 50f,
+    var intensity: Float = 1f,
+    var ambient: Float = 0.25f,
+    var color: Int = Color.WHITE
+)
+
+class SceneCamera(
+    var yaw: Float = 35f,
+    var pitch: Float = 25f,
+    var dist: Float = 6f,
+    val target: FloatArray = floatArrayOf(0f, 0f, 0f),
+    var ortho: Boolean = false
+)
+
+class Scene3D {
+    val objects = CopyOnWriteArrayList<SceneObject>()
+    val light = SceneLight()
+    val camera = SceneCamera()
+    @Volatile var grid = true
+    val textures = ConcurrentHashMap<String, Bitmap>()
+
+    fun usedTextureIds(): Set<String> = objects.mapNotNull { it.material.texture }.toSet()
+
+    private fun arr(a: FloatArray) = JSONArray().put(a[0].toDouble()).put(a[1].toDouble()).put(a[2].toDouble())
+
+    fun toJson(): JSONObject {
+        val oa = JSONArray()
+        for (o in objects) {
+            val m = JSONObject().put("color", o.material.color).put("roughness", o.material.roughness.toDouble())
+                .put("metallic", o.material.metallic.toDouble()).put("emission", o.material.emission.toDouble())
+                .put("alpha", o.material.alpha.toDouble())
+            o.material.texture?.let { m.put("texture", it) }
+            oa.put(JSONObject().put("id", o.id).put("name", o.name).put("kind", o.kind.name)
+                .put("pos", arr(o.pos)).put("rot", arr(o.rot)).put("scale", arr(o.scale))
+                .put("visible", o.visible).put("material", m))
+        }
+        return JSONObject().put("objects", oa).put("grid", grid)
+            .put("light", JSONObject().put("yaw", light.yaw.toDouble()).put("pitch", light.pitch.toDouble())
+                .put("intensity", light.intensity.toDouble()).put("ambient", light.ambient.toDouble()).put("color", light.color))
+            .put("camera", JSONObject().put("yaw", camera.yaw.toDouble()).put("pitch", camera.pitch.toDouble())
+                .put("dist", camera.dist.toDouble()).put("target", arr(camera.target)).put("ortho", camera.ortho))
+    }
+
+    companion object {
+        private fun readArr(j: JSONArray?, into: FloatArray) {
+            if (j == null) return
+            for (i in 0 until minOf(3, j.length())) into[i] = j.optDouble(i, into[i].toDouble()).toFloat()
+        }
+
+        fun default(): Scene3D {
+            val s = Scene3D()
+            s.objects.add(SceneObject(name = "Cube 1", kind = MeshKind.CUBE, pos = floatArrayOf(0f, 0.5f, 0f)))
+            return s
+        }
+
+        fun fromJson(j: JSONObject, textures: Map<String, Bitmap>): Scene3D {
+            val s = Scene3D()
+            s.grid = j.optBoolean("grid", true)
+            val oa = j.getJSONArray("objects")
+            for (i in 0 until oa.length()) {
+                val oj = oa.getJSONObject(i)
+                val kind = MeshKind.valueOf(oj.getString("kind"))
+                val mj = oj.optJSONObject("material")
+                val mat = Material3D()
+                if (mj != null) {
+                    mat.color = mj.optInt("color", mat.color)
+                    mat.roughness = mj.optDouble("roughness", 0.5).toFloat()
+                    mat.metallic = mj.optDouble("metallic", 0.0).toFloat()
+                    mat.emission = mj.optDouble("emission", 0.0).toFloat()
+                    mat.alpha = mj.optDouble("alpha", 1.0).toFloat()
+                    mat.texture = mj.optString("texture", "").ifEmpty { null }
+                }
+                val o = SceneObject(oj.getString("id"), oj.optString("name", kind.label), kind, visible = oj.optBoolean("visible", true), material = mat)
+                readArr(oj.optJSONArray("pos"), o.pos)
+                readArr(oj.optJSONArray("rot"), o.rot)
+                readArr(oj.optJSONArray("scale"), o.scale)
+                s.objects.add(o)
+            }
+            j.optJSONObject("light")?.let { l ->
+                s.light.yaw = l.optDouble("yaw", 40.0).toFloat()
+                s.light.pitch = l.optDouble("pitch", 50.0).toFloat()
+                s.light.intensity = l.optDouble("intensity", 1.0).toFloat()
+                s.light.ambient = l.optDouble("ambient", 0.25).toFloat()
+                s.light.color = l.optInt("color", Color.WHITE)
+            }
+            j.optJSONObject("camera")?.let { c ->
+                s.camera.yaw = c.optDouble("yaw", 35.0).toFloat()
+                s.camera.pitch = c.optDouble("pitch", 25.0).toFloat()
+                s.camera.dist = c.optDouble("dist", 6.0).toFloat()
+                s.camera.ortho = c.optBoolean("ortho", false)
+                readArr(c.optJSONArray("target"), s.camera.target)
+            }
+            s.textures.putAll(textures)
+            return s
+        }
+    }
+}
+
+/** Camera / picking math shared by the renderer and the touch handling. */
+object Cam3D {
+    private const val DEG = 0.017453292f
+
+    fun eye(c: SceneCamera): FloatArray {
+        val y = c.yaw * DEG
+        val p = c.pitch * DEG
+        return floatArrayOf(
+            c.target[0] + c.dist * cos(p) * sin(y),
+            c.target[1] + c.dist * sin(p),
+            c.target[2] + c.dist * cos(p) * cos(y)
+        )
+    }
+
+    fun viewProj(c: SceneCamera, aspect: Float): FloatArray {
+        val e = eye(c)
+        val v = FloatArray(16)
+        Matrix.setLookAtM(v, 0, e[0], e[1], e[2], c.target[0], c.target[1], c.target[2], 0f, 1f, 0f)
+        val p = FloatArray(16)
+        if (c.ortho) {
+            val hh = c.dist * 0.414f
+            Matrix.orthoM(p, 0, -hh * aspect, hh * aspect, -hh, hh, 0.05f, 500f)
+        } else {
+            Matrix.perspectiveM(p, 0, 45f, aspect, 0.05f, 500f)
+        }
+        val vp = FloatArray(16)
+        Matrix.multiplyMM(vp, 0, p, 0, v, 0)
+        return vp
+    }
+
+    fun lightDir(l: SceneLight): FloatArray {
+        val y = l.yaw * DEG
+        val p = l.pitch * DEG
+        return floatArrayOf(cos(p) * sin(y), sin(p), cos(p) * cos(y))
+    }
+
+    fun modelMatrix(o: SceneObject, extra: Float = 1f): FloatArray {
+        val m = FloatArray(16)
+        Matrix.setIdentityM(m, 0)
+        Matrix.translateM(m, 0, o.pos[0], o.pos[1], o.pos[2])
+        Matrix.rotateM(m, 0, o.rot[1], 0f, 1f, 0f)
+        Matrix.rotateM(m, 0, o.rot[0], 1f, 0f, 0f)
+        Matrix.rotateM(m, 0, o.rot[2], 0f, 0f, 1f)
+        Matrix.scaleM(m, 0, o.scale[0] * extra, o.scale[1] * extra, o.scale[2] * extra)
+        return m
+    }
+
+    /** Returns (origin, direction) of the world-space ray through NDC (nx, ny). */
+    fun ray(vp: FloatArray, nx: Float, ny: Float): Pair<FloatArray, FloatArray> {
+        val inv = FloatArray(16)
+        Matrix.invertM(inv, 0, vp, 0)
+        val n = FloatArray(4)
+        val f = FloatArray(4)
+        Matrix.multiplyMV(n, 0, inv, 0, floatArrayOf(nx, ny, -1f, 1f), 0)
+        Matrix.multiplyMV(f, 0, inv, 0, floatArrayOf(nx, ny, 1f, 1f), 0)
+        for (i in 0..2) { n[i] /= n[3]; f[i] /= f[3] }
+        val d = floatArrayOf(f[0] - n[0], f[1] - n[1], f[2] - n[2])
+        val len = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        for (i in 0..2) d[i] /= len
+        return Pair(floatArrayOf(n[0], n[1], n[2]), d)
+    }
+
+    /** Ray vs the object's local bounding box. Returns hit distance or null. */
+    fun hit(o: SceneObject, ro: FloatArray, rd: FloatArray): Float? {
+        val model = modelMatrix(o)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, model, 0)) return null
+        val lo = FloatArray(4)
+        val ld = FloatArray(4)
+        Matrix.multiplyMV(lo, 0, inv, 0, floatArrayOf(ro[0], ro[1], ro[2], 1f), 0)
+        Matrix.multiplyMV(ld, 0, inv, 0, floatArrayOf(rd[0], rd[1], rd[2], 0f), 0)
+        val half = floatArrayOf(0.5f, if (o.kind == MeshKind.PLANE) 0.05f else 0.5f, 0.5f)
+        var tmin = -1e9f
+        var tmax = 1e9f
+        for (i in 0..2) {
+            if (kotlin.math.abs(ld[i]) < 1e-8f) {
+                if (lo[i] < -half[i] || lo[i] > half[i]) return null
+            } else {
+                var t1 = (-half[i] - lo[i]) / ld[i]
+                var t2 = (half[i] - lo[i]) / ld[i]
+                if (t1 > t2) { val t = t1; t1 = t2; t2 = t }
+                if (t1 > tmin) tmin = t1
+                if (t2 < tmax) tmax = t2
+                if (tmin > tmax) return null
+            }
+        }
+        return if (tmax < 0f) null else maxOf(tmin, 0f)
+    }
+}

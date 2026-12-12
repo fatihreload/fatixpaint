@@ -222,7 +222,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
 }
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, min: Float, max: Float, fmt: (Float) -> String, onChange: (Float) -> Unit) {
+internal fun LabeledSlider(label: String, value: Float, min: Float, max: Float, fmt: (Float) -> String, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp)) {
         Text(label, Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium)
         Slider(value, onChange, Modifier.weight(1f), valueRange = min..max)
@@ -299,7 +299,7 @@ private fun PaintCanvas(vm: EditorViewModel) {
 }
 
 @Composable
-private fun ColorDialog(initial: Int, recents: List<Int>, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+internal fun ColorDialog(initial: Int, recents: List<Int>, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     val init = remember { FloatArray(3).also { AColor.colorToHSV(initial, it) } }
     var h by remember { mutableFloatStateOf(init[0]) }
     var s by remember { mutableFloatStateOf(init[1]) }

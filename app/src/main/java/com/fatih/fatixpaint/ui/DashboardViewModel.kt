@@ -38,6 +38,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         onCreated(repo.create(name, type, w, h, transparent, fps))
     }
 
+    fun create3D(name: String, onCreated: (String) -> Unit) = run { onCreated(repo.createScene(name)) }
+
     fun rename(p: ProjectEntity, name: String) = run { repo.rename(p.id, name) }
     fun duplicate(p: ProjectEntity) = run { repo.duplicate(p.id); message = "Project duplicated" }
     fun delete(p: ProjectEntity) = run { repo.delete(p.id) }

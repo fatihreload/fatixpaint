@@ -1,4 +1,4 @@
-# Fati-X Paint (Phase 2 – 2D Animation)
+# Fati-X Paint (Phase 3 – 3D Engine)
 
 Android drawing studio by Fatih. Package `com.fatih.fatixpaint`, minSdk 26, Kotlin + Jetpack Compose, MVVM, Room, DataStore.
 App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated from it).
@@ -19,6 +19,17 @@ App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated f
 
 ### Phase 2 limits
 No audio track, camera track, keyframe markers, frame interpolation or exposure-sheet view yet; per-frame undo only (history is cleared when you switch frames); layer duplicate/merge are disabled in animation projects; GIF timing is rounded to 1/100 s; timeline cells show numbers, not thumbnails; no transparent MP4; interrupted-export recovery is not implemented (an interrupted export just leaves no file).
+
+## Added in Phase 3
+- New 3D project (OpenGL ES 2.0 via GLSurfaceView): perspective/orthographic camera, Front/Right/Top presets, orbit (1 finger), pan + zoom (2 fingers), 3D grid with coloured axes.
+- Primitives: Cube, Sphere, Cylinder, Cone, Plane, Torus. Tap to select (ray picking), selection outline.
+- Transform: Move / Rotate / Scale by dragging in the viewport plus numeric sliders for position, rotation, scale. Duplicate, rename, hide, delete.
+- Materials: base colour, roughness, metallic, emission, opacity (sorted transparency), base-colour texture from any image (stored inside the project).
+- Lighting: directional light (yaw, height, power) + ambient.
+- Save/load/autosave in `.fatixpaint` format v3 (scene JSON + textures); import/export/duplicate work like other projects.
+
+### Phase 3 limits
+No mesh editing (vertex/edge/face selection), extrusion, imported models, shadows or PBR environment lighting; one texture per material (base colour only); no undo in 3D yet; no thumbnails for 3D projects; move/rotate/scale use viewport drags instead of on-screen gizmo handles.
 
 ## Not implemented yet (honest list)
 3D (3–4), hybrid (5), MP4/GIF export, blend modes, masks, clipping, alpha lock, text/vector/group layers, shapes/curves/selection/transform/gradient/smudge/blur/watercolor/oil/crayon tools, symmetry, grid, canvas rotation, tilt sensitivity, templates, tutorials. Layer add/delete/reorder are not undoable. **This code has not been compiled or run on a device yet** – the first GitHub Actions run is the first real build; fix any compile errors it reports before continuing.

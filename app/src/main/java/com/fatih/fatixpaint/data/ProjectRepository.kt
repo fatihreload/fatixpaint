@@ -8,11 +8,13 @@ import com.fatih.fatixpaint.core.AnimInfo
 import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
+import com.fatih.fatixpaint.core.Scene3D
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -145,6 +147,29 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
                     m.optLong("createdAt", f.lastModified()), f.lastModified(), "Recovered"))
             } catch (_: Exception) {
             }
+        }
+    }
+
+    // ---------- 3D projects ----------
+
+    suspend fun createScene(name: String): String = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val e = ProjectEntity(id, name, "3D", 1, 1, now, now, "New")
+        saveScene(e, Scene3D.default().toJson(), emptyMap())
+        id
+    }
+
+    fun loadScene(id: String): Scene3D = file(id).inputStream().use { ProjectFormat.readScene(it) }
+
+    suspend fun saveScene(e: ProjectEntity, sceneJson: JSONObject, textures: Map<String, Bitmap>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val now = System.currentTimeMillis()
+            val meta = ProjectFormat.Meta(e.id, e.name, "3D", e.createdAt, now)
+            val tmp = File(dir, "${e.id}.tmp")
+            tmp.outputStream().use { ProjectFormat.writeScene(it, meta, sceneJson, textures) }
+            Files.move(tmp.toPath(), file(e.id).toPath(), StandardCopyOption.REPLACE_EXISTING)
+            dao.upsert(e.copy(modifiedAt = now, status = "Saved"))
         }
     }
 }

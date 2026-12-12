@@ -90,6 +90,8 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
     val dark by vm.settings.darkMode.collectAsState(initial = true)
     var showNew by remember { mutableStateOf(false) }
     var showNewAnim by remember { mutableStateOf(false) }
+    var showNew3D by remember { mutableStateOf(false) }
+    var new3DName by remember { mutableStateOf("3D Scene") }
     var showSettings by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -143,7 +145,16 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                                 Text("Frame by frame", style = MaterialTheme.typography.labelSmall, color = FxCyan)
                             }
                         }
-                        listOf("3D Project" to "Phase 3", "Hybrid 2D+3D" to "Phase 5").forEach { (n, p) ->
+                        Card(
+                            Modifier.weight(1f).clickable { showNew3D = true },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f))
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("New 3D Project", style = MaterialTheme.typography.labelLarge)
+                                Text("Model & light", style = MaterialTheme.typography.labelSmall, color = FxCyan)
+                            }
+                        }
+                        listOf("Hybrid 2D+3D" to "Phase 5").forEach { (n, p) ->
                             Card(
                                 Modifier.weight(1f),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -184,6 +195,14 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
             vm.create(name, w, h, transparent, "Drawing", 12, onOpen)
         }
     }
+    if (showNew3D) {
+        AlertDialog(
+            onDismissRequest = { showNew3D = false }, title = { Text("New 3D Project") },
+            text = { OutlinedTextField(new3DName, { new3DName = it }, label = { Text("Name") }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { showNew3D = false; vm.create3D(new3DName.trim().ifBlank { "3D Scene" }, onOpen) }) { Text("Create") } },
+            dismissButton = { TextButton(onClick = { showNew3D = false }) { Text("Cancel") } }
+        )
+    }
     if (showNewAnim) {
         NewProjectDialog(isAnim = true, onDismiss = { showNewAnim = false }) { name, w, h, transparent, fps ->
             showNewAnim = false
@@ -217,7 +236,7 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                         Switch(dark, { vm.setDark(it) })
                     }
                     Text("Fati-X Paint 0.1.0 (Phase 1: drawing, layers, projects).", style = MaterialTheme.typography.bodySmall)
-                    Text("Not yet available: 3D, audio, camera track, tilt sensitivity, blend modes, masks.", style = MaterialTheme.typography.bodySmall)
+                    Text("Not yet available: 3D animation, audio, camera track, tilt sensitivity, blend modes, masks.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
@@ -244,11 +263,12 @@ private fun ProjectCard(
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.3f).background(Color(0xFF2A2640)), contentAlignment = Alignment.Center) {
             thumb?.let { Image(it, p.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            if (thumb == null && p.type == "3D") Text("3D", style = MaterialTheme.typography.headlineMedium, color = FxCyan)
         }
         Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("${p.type} · ${p.width}×${p.height}", style = MaterialTheme.typography.bodySmall)
+                Text(if (p.type == "3D") "3D scene" else "${p.type} · ${p.width}×${p.height}", style = MaterialTheme.typography.bodySmall)
                 Text(fmt.format(Date(p.modifiedAt)), style = MaterialTheme.typography.bodySmall)
                 Text(p.status, style = MaterialTheme.typography.labelSmall, color = FxCyan)
             }

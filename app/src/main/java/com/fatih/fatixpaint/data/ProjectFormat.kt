@@ -8,6 +8,7 @@ import com.fatih.fatixpaint.core.AnimInfo
 import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
+import com.fatih.fatixpaint.core.Scene3D
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -26,7 +27,7 @@ import java.util.zip.ZipOutputStream
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 2
+    const val VERSION = 3
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
@@ -200,5 +201,50 @@ object ProjectFormat {
             )
         }
         return Loaded(meta, doc, anim)
+    }
+
+    /** v3 "3D" project: manifest.json with embedded scene + textures/<id>.png */
+    fun writeScene(out: OutputStream, meta: Meta, sceneJson: JSONObject, textures: Map<String, Bitmap>) {
+        val zip = ZipOutputStream(BufferedOutputStream(out))
+        zip.setLevel(1)
+        val m = JSONObject()
+            .put("formatVersion", 3).put("app", "Fati-X Paint")
+            .put("id", meta.id).put("name", meta.name).put("type", "3D")
+            .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
+            .put("width", 1).put("height", 1).put("background", 0).put("activeLayer", 0)
+            .put("layers", JSONArray()).put("scene", sceneJson)
+        zip.putNextEntry(ZipEntry(MANIFEST))
+        zip.write(m.toString().toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        for ((id, bmp) in textures) {
+            zip.putNextEntry(ZipEntry("textures/$id.png"))
+            if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for a texture")
+            zip.closeEntry()
+        }
+        zip.finish()
+        zip.flush()
+    }
+
+    fun readScene(input: InputStream): Scene3D {
+        val entries = HashMap<String, ByteArray>()
+        ZipInputStream(BufferedInputStream(input)).use { z ->
+            var e = z.nextEntry
+            while (e != null) {
+                if (!e.isDirectory) entries[e.name] = z.readBytes()
+                e = z.nextEntry
+            }
+        }
+        val mb = entries[MANIFEST] ?: throw IOException("Project manifest missing")
+        val m = JSONObject(String(mb, Charsets.UTF_8))
+        checkVersion(m)
+        val sj = m.optJSONObject("scene") ?: throw IOException("This is not a 3D project")
+        val textures = HashMap<String, Bitmap>()
+        for ((name, bytes) in entries) {
+            if (name.startsWith("textures/") && name.endsWith(".png")) {
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw IOException("Texture is corrupt")
+                textures[name.removePrefix("textures/").removeSuffix(".png")] = bmp
+            }
+        }
+        return Scene3D.fromJson(sj, textures)
     }
 }

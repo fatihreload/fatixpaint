@@ -33,7 +33,8 @@ class SceneObject(
     val rot: FloatArray = floatArrayOf(0f, 0f, 0f),
     val scale: FloatArray = floatArrayOf(1f, 1f, 1f),
     var visible: Boolean = true,
-    val material: Material3D = Material3D()
+    val material: Material3D = Material3D(),
+    var boneId: String? = null
 )
 
 class SceneLight(
@@ -58,6 +59,12 @@ class Scene3D {
     val camera = SceneCamera()
     @Volatile var grid = true
     val textures = ConcurrentHashMap<String, Bitmap>()
+    val bones = CopyOnWriteArrayList<Bone>()
+    val clips = CopyOnWriteArrayList<Clip>()
+    @Volatile var activeClipId: String? = null
+    @Volatile var frame: Float = 0f
+    @Volatile var useClip: Boolean = false
+    @Volatile var rigVisible: Boolean = true
 
     fun usedTextureIds(): Set<String> = objects.mapNotNull { it.material.texture }.toSet()
 
@@ -72,9 +79,27 @@ class Scene3D {
             o.material.texture?.let { m.put("texture", it) }
             oa.put(JSONObject().put("id", o.id).put("name", o.name).put("kind", o.kind.name)
                 .put("pos", arr(o.pos)).put("rot", arr(o.rot)).put("scale", arr(o.scale))
-                .put("visible", o.visible).put("material", m))
+                .put("visible", o.visible).put("material", m).also { j -> o.boneId?.let { j.put("bone", it) } })
         }
-        return JSONObject().put("objects", oa).put("grid", grid)
+        val ba = JSONArray()
+        for (b in bones) {
+            val bj = JSONObject().put("id", b.id).put("name", b.name).put("pos", arr(b.pos)).put("rot", arr(b.rot)).put("scl", arr(b.scl))
+            b.parentId?.let { bj.put("parent", it) }
+            ba.put(bj)
+        }
+        val ca = JSONArray()
+        for (c in clips) {
+            val ta = JSONArray()
+            for ((bid, tr) in c.tracks) {
+                val ka = JSONArray()
+                for ((f, k) in tr) ka.put(JSONObject().put("f", f).put("pos", arr(k.pos)).put("rot", arr(k.rot)).put("scl", arr(k.scl)))
+                ta.put(JSONObject().put("bone", bid).put("keys", ka))
+            }
+            ca.put(JSONObject().put("id", c.id).put("name", c.name).put("length", c.length).put("fps", c.fps).put("loop", c.loop).put("tracks", ta))
+        }
+        val rigJ = JSONObject().put("bones", ba).put("clips", ca).put("frame", frame.toDouble()).put("useClip", useClip).put("showBones", rigVisible)
+        activeClipId?.let { rigJ.put("activeClip", it) }
+        return JSONObject().put("objects", oa).put("grid", grid).put("rig", rigJ)
             .put("light", JSONObject().put("yaw", light.yaw.toDouble()).put("pitch", light.pitch.toDouble())
                 .put("intensity", light.intensity.toDouble()).put("ambient", light.ambient.toDouble()).put("color", light.color))
             .put("camera", JSONObject().put("yaw", camera.yaw.toDouble()).put("pitch", camera.pitch.toDouble())
@@ -114,6 +139,7 @@ class Scene3D {
                 readArr(oj.optJSONArray("pos"), o.pos)
                 readArr(oj.optJSONArray("rot"), o.rot)
                 readArr(oj.optJSONArray("scale"), o.scale)
+                o.boneId = oj.optString("bone", "").ifEmpty { null }
                 s.objects.add(o)
             }
             j.optJSONObject("light")?.let { l ->
@@ -129,6 +155,41 @@ class Scene3D {
                 s.camera.dist = c.optDouble("dist", 6.0).toFloat()
                 s.camera.ortho = c.optBoolean("ortho", false)
                 readArr(c.optJSONArray("target"), s.camera.target)
+            }
+            j.optJSONObject("rig")?.let { r ->
+                val ba = r.optJSONArray("bones")
+                if (ba != null) for (i in 0 until ba.length()) {
+                    val bj = ba.getJSONObject(i)
+                    val b = Bone(bj.getString("id"), bj.optString("name", "bone"), bj.optString("parent", "").ifEmpty { null })
+                    readArr(bj.optJSONArray("pos"), b.pos); readArr(bj.optJSONArray("rot"), b.rot)
+                    val sc = floatArrayOf(1f, 1f, 1f); readArr(bj.optJSONArray("scl"), sc)
+                    for (k in 0..2) b.scl[k] = sc[k]
+                    s.bones.add(b)
+                }
+                val ca = r.optJSONArray("clips")
+                if (ca != null) for (i in 0 until ca.length()) {
+                    val cj = ca.getJSONObject(i)
+                    val c = Clip(cj.getString("id"), cj.optString("name", "Clip"), cj.optInt("length", 30).coerceIn(2, 600),
+                        cj.optInt("fps", 24).coerceIn(1, 120), cj.optBoolean("loop", true))
+                    val ta = cj.optJSONArray("tracks")
+                    if (ta != null) for (t in 0 until ta.length()) {
+                        val tj = ta.getJSONObject(t)
+                        val tr = java.util.concurrent.ConcurrentSkipListMap<Int, BoneKey>()
+                        val ka = tj.getJSONArray("keys")
+                        for (q in 0 until ka.length()) {
+                            val kj = ka.getJSONObject(q)
+                            val pos = floatArrayOf(0f, 0f, 0f); val rot = floatArrayOf(0f, 0f, 0f); val scl = floatArrayOf(1f, 1f, 1f)
+                            readArr(kj.optJSONArray("pos"), pos); readArr(kj.optJSONArray("rot"), rot); readArr(kj.optJSONArray("scl"), scl)
+                            tr[kj.getInt("f")] = BoneKey(pos, rot, scl)
+                        }
+                        c.tracks[tj.getString("bone")] = tr
+                    }
+                    s.clips.add(c)
+                }
+                s.activeClipId = r.optString("activeClip", "").ifEmpty { null }
+                s.frame = r.optDouble("frame", 0.0).toFloat()
+                s.useClip = false
+                s.rigVisible = r.optBoolean("showBones", true)
             }
             s.textures.putAll(textures)
             return s
@@ -199,8 +260,9 @@ object Cam3D {
     }
 
     /** Ray vs the object's local bounding box. Returns hit distance or null. */
-    fun hit(o: SceneObject, ro: FloatArray, rd: FloatArray): Float? {
-        val model = modelMatrix(o)
+    fun hit(o: SceneObject, ro: FloatArray, rd: FloatArray, skin: FloatArray? = null): Float? {
+        val base = modelMatrix(o)
+        val model = if (skin != null) FloatArray(16).also { Matrix.multiplyMM(it, 0, skin, 0, base, 0) } else base
         val inv = FloatArray(16)
         if (!Matrix.invertM(inv, 0, model, 0)) return null
         val lo = FloatArray(4)

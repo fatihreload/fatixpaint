@@ -1,4 +1,4 @@
-# Fati-X Paint (Phase 3 – 3D Engine)
+# Fati-X Paint (Phase 4 – 3D Rigging & Character Animation)
 
 Android drawing studio by Fatih. Package `com.fatih.fatixpaint`, minSdk 26, Kotlin + Jetpack Compose, MVVM, Room, DataStore.
 App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated from it).
@@ -30,6 +30,17 @@ No audio track, camera track, keyframe markers, frame interpolation or exposure-
 
 ### Phase 3 limits
 No mesh editing (vertex/edge/face selection), extrusion, imported models, shadows or PBR environment lighting; one texture per material (base colour only); no undo in 3D yet; no thumbnails for 3D projects; move/rotate/scale use viewport drags instead of on-screen gizmo handles.
+
+## Added in Phase 4
+- Skeleton: bone hierarchy (add child/root bone, rename, delete subtree), bones drawn over the viewport (tap to select).
+- Rigging: rigid skinning – bind any scene object to a bone; objects follow the bone's animated transform (position, rotation, scale).
+- Pose editing: per-bone sliders, drag-to-rotate, and IK (drag a limb end; 2-bone numeric Jacobian solver).
+- Keyframe animation: multiple clips per scene (length, FPS, loop), timeline with key markers, Key / Key all / delete key, auto-key while editing in Animate mode, linear interpolation with loop wrap, playback (Play/Pause).
+- "Add humanoid character": 20 bones, 17 skinned body parts and 11 real keyframed clips: Stand, Walk, Run, Jump, Turn, Hand wave, Head look, Blink, Talk, Smile, Surprise (eyes, blinking and mouth are bones, so facial animation uses the same system).
+- Rigs, clips and keyframes are saved in the .fatixpaint 3D scene.
+
+### Phase 4 limits
+Skinning is rigid (each object follows one bone) – there are no per-vertex weights or smooth deformation, and no mesh weight painting. Interpolation is linear on Euler angles (no curves/easing, possible odd paths for large rotations). IK has no joint limits and works on a 2-bone chain. No undo, no clip blending/retargeting, no root-motion travel (Walk/Run play in place), no export of 3D animation to video yet (planned with the hybrid phase).
 
 ## Not implemented yet (honest list)
 3D (3–4), hybrid (5), MP4/GIF export, blend modes, masks, clipping, alpha lock, text/vector/group layers, shapes/curves/selection/transform/gradient/smudge/blur/watercolor/oil/crayon tools, symmetry, grid, canvas rotation, tilt sensitivity, templates, tutorials. Layer add/delete/reorder are not undoable. **This code has not been compiled or run on a device yet** – the first GitHub Actions run is the first real build; fix any compile errors it reports before continuing.

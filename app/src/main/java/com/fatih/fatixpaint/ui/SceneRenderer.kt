@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import com.fatih.fatixpaint.core.Cam3D
 import com.fatih.fatixpaint.core.MeshFactory
 import com.fatih.fatixpaint.core.MeshKind
+import com.fatih.fatixpaint.core.Rig
 import com.fatih.fatixpaint.core.Scene3D
 import com.fatih.fatixpaint.core.SceneObject
 import java.nio.ByteBuffer
@@ -94,6 +95,7 @@ private class GlMesh(val vbo: Int, val ibo: Int, val count: Int)
 
 class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
     @Volatile var selectedId: String? = null
+    @Volatile var selectedBoneId: String? = null
 
     private var width = 1
     private var height = 1
@@ -234,9 +236,10 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
         GLES20.glDisableVertexAttribArray(lPos)
     }
 
-    private fun drawObject(o: SceneObject, vp: FloatArray, outline: Boolean) {
+    private fun drawObject(o: SceneObject, vp: FloatArray, outline: Boolean, skin: FloatArray?) {
         val mesh = meshFor(o.kind)
-        val model = Cam3D.modelMatrix(o, if (outline) 1.05f else 1f)
+        val base = Cam3D.modelMatrix(o, if (outline) 1.05f else 1f)
+        val model = if (skin != null) FloatArray(16).also { Matrix.multiplyMM(it, 0, skin, 0, base, 0) } else base
         val mvp = FloatArray(16)
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
         val inv = FloatArray(16)
@@ -304,13 +307,15 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uAmbient, scene.light.ambient)
         GLES20.glUniform3f(uCamPos, eye[0], eye[1], eye[2])
 
+        val rig = if (scene.bones.isNotEmpty()) Rig.compute(scene) else null
+        val skins = if (rig != null) Rig.skinMatrices(scene, rig) else emptyMap()
         val visible = scene.objects.filter { it.visible }
         GLES20.glDisable(GLES20.GL_BLEND)
-        for (o in visible) if (o.material.alpha >= 0.999f) drawObject(o, vp, false)
+        for (o in visible) if (o.material.alpha >= 0.999f) drawObject(o, vp, false, o.boneId?.let { skins[it] })
 
         val sel = selectedId
         if (sel != null) {
-            visible.firstOrNull { it.id == sel }?.let { if (it.kind != MeshKind.PLANE) drawObject(it, vp, true) }
+            visible.firstOrNull { it.id == sel }?.let { if (it.kind != MeshKind.PLANE) drawObject(it, vp, true, it.boneId?.let { b -> skins[b] }) }
         }
 
         val transparent = visible.filter { it.material.alpha < 0.999f }.sortedByDescending {
@@ -321,9 +326,32 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glDepthMask(false)
-            for (o in transparent) drawObject(o, vp, false)
+            for (o in transparent) drawObject(o, vp, false, o.boneId?.let { skins[it] })
             GLES20.glDepthMask(true)
             GLES20.glDisable(GLES20.GL_BLEND)
         }
+    
+        if (rig != null && scene.rigVisible) drawBones(vp, rig.poseWorld)
+    }
+
+    private fun drawBones(vp: FloatArray, world: Map<String, FloatArray>) {
+        GLES20.glUseProgram(lineProg)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glLineWidth(3f)
+        val normal = ArrayList<Float>()
+        val sel = ArrayList<Float>()
+        val selId = selectedBoneId
+        for (b in scene.bones) {
+            val w = world[b.id] ?: continue
+            val x = w[12]; val y = w[13]; val z = w[14]
+            val t = if (b.id == selId) sel else normal
+            b.parentId?.let { world[it] }?.let { pw -> t.addAll(listOf(pw[12], pw[13], pw[14], x, y, z)) }
+            val r = 0.035f
+            t.addAll(listOf(x - r, y, z, x + r, y, z, x, y - r, z, x, y + r, z, x, y, z - r, x, y, z + r))
+        }
+        if (normal.isNotEmpty()) drawLines(vp, floatBuf(normal.toFloatArray()), normal.size / 3, 0.2f, 0.9f, 1f, 1f)
+        if (sel.isNotEmpty()) drawLines(vp, floatBuf(sel.toFloatArray()), sel.size / 3, 1f, 0.85f, 0.1f, 1f)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
     }
 }

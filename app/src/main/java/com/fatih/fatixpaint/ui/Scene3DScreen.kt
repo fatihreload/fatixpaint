@@ -141,8 +141,15 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { GlViewport(vm) }
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = vm.workspace == Workspace.MODEL, onClick = { vm.setWorkspace(Workspace.MODEL) }, label = { Text("Model") })
+                    FilterChip(selected = vm.workspace == Workspace.RIG, onClick = { vm.setWorkspace(Workspace.RIG) }, label = { Text("Rig & Animate") })
+                }
+                if (vm.workspace == Workspace.RIG) {
+                    RigPanel(vm)
+                } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(TransformMode.values().toList()) { m ->
+                    items(TransformMode.values().filter { it != TransformMode.IK }) { m ->
                         FilterChip(selected = vm.mode == m, onClick = { vm.mode = m }, label = { Text(m.label) })
                     }
                     items(listOf("Persp", "Front", "Right", "Top")) { v ->
@@ -153,6 +160,7 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit) {
                     OutlinedButton(onClick = { showObjects = true }) { Text("Objects (${vm.scene?.objects?.size ?: 0})") }
                     OutlinedButton(onClick = { showInspector = true }, enabled = vm.selectedId != null) { Text("Object") }
                     OutlinedButton(onClick = { showScene = true }) { Text("Scene") }
+                }
                 }
             }
         }
@@ -200,6 +208,7 @@ private fun GlViewport(vm: Scene3DViewModel) {
             },
             update = { v ->
                 renderer.selectedId = vm.selectedId
+                renderer.selectedBoneId = vm.selectedBoneId
                 if (vm.revision >= 0) v.requestRender()
             },
             modifier = Modifier.fillMaxSize()
@@ -210,7 +219,9 @@ private fun GlViewport(vm: Scene3DViewModel) {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var multi = false
                     var moved = 0f
-                    val canTransform = vm.mode != TransformMode.ORBIT && vm.selectedId != null
+                    val rigWs = vm.workspace == Workspace.RIG
+                    val canTransform = if (rigWs) (vm.mode == TransformMode.ROTATE || vm.mode == TransformMode.IK) && vm.selectedBoneId != null
+                        else vm.mode != TransformMode.ORBIT && vm.selectedId != null
                     do {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.count { it.pressed }
@@ -232,15 +243,16 @@ private fun GlViewport(vm: Scene3DViewModel) {
                             c.consume()
                         }
                     } while (event.changes.any { it.pressed })
+                    vm.endDrag()
                     if (!multi && moved <= 12f) {
-                        vm.pick(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
+                        if (rigWs) vm.pickBone(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f)) else vm.pick(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
                     }
                 }
             }
         )
         val sel = vm.selected()
         Text(
-            (sel?.name ?: "No selection") + "  ·  " + vm.mode.label,
+            (if (vm.workspace == Workspace.RIG) "Bone: " + (vm.selectedBone()?.name ?: "none") else (sel?.name ?: "No selection")) + "  ·  " + vm.mode.label,
             Modifier.padding(8.dp).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium
         )

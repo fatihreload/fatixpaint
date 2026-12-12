@@ -11,6 +11,14 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fatih.fatixpaint.FatiXApp
+import android.opengl.Matrix
+import android.os.SystemClock
+import androidx.compose.runtime.mutableFloatStateOf
+import com.fatih.fatixpaint.core.Bone
+import com.fatih.fatixpaint.core.BoneKey
+import com.fatih.fatixpaint.core.CharacterFactory
+import com.fatih.fatixpaint.core.Clip
+import com.fatih.fatixpaint.core.Rig
 import com.fatih.fatixpaint.core.Cam3D
 import com.fatih.fatixpaint.core.MeshKind
 import com.fatih.fatixpaint.core.Scene3D
@@ -28,7 +36,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class TransformMode(val label: String) { ORBIT("Orbit"), MOVE("Move"), ROTATE("Rotate"), SCALE("Scale") }
+enum class TransformMode(val label: String) { ORBIT("Orbit"), MOVE("Move"), ROTATE("Rotate"), SCALE("Scale"), IK("IK") }
+
+enum class Workspace { MODEL, RIG }
 
 class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as FatiXApp).repository
@@ -105,6 +115,8 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
 
     fun release() {
         autosaveJob?.cancel()
+        playJob?.cancel()
+        playing = false
         loaded = false
         scene = null
     }
@@ -236,6 +248,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dragTransform(dx: Float, dy: Float, viewH: Float) {
+        if (workspace == Workspace.RIG) { rigDrag(dx, dy, viewH); return }
         val o = selected() ?: return
         val c = scene?.camera ?: return
         when (mode) {
@@ -269,14 +282,357 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         val s = scene ?: return
         val vp = Cam3D.viewProj(s.camera, vw / vh)
         val (ro, rd) = Cam3D.ray(vp, px / vw * 2f - 1f, 1f - py / vh * 2f)
+        val skins = if (s.bones.isNotEmpty()) Rig.skinMatrices(s) else emptyMap()
         var best: SceneObject? = null
         var bt = Float.MAX_VALUE
         for (o in s.objects) {
             if (!o.visible) continue
-            val t = Cam3D.hit(o, ro, rd) ?: continue
+            val t = Cam3D.hit(o, ro, rd, o.boneId?.let { skins[it] }) ?: continue
             if (t < bt) { bt = t; best = o }
         }
         selectedId = best?.id
         revision++
+    }
+
+    // ================= Phase 4: rig & character animation =================
+
+    var workspace by mutableStateOf(Workspace.MODEL); private set
+    var selectedBoneId by mutableStateOf<String?>(null)
+    var playing by mutableStateOf(false); private set
+    var frameTick by mutableIntStateOf(0); private set
+    private var playJob: Job? = null
+    private var ikTarget: FloatArray? = null
+
+    fun activeClip(): Clip? = scene?.let { Rig.activeClip(it) }
+    fun selectedBone(): Bone? = scene?.bones?.firstOrNull { it.id == selectedBoneId }
+    val animateMode: Boolean get() = scene?.useClip == true
+
+    fun setWorkspace(w: Workspace) {
+        stopPlay()
+        workspace = w
+        mode = TransformMode.ORBIT
+        if (w == Workspace.MODEL) scene?.useClip = false
+        revision++
+    }
+
+    fun setAnimate(on: Boolean) {
+        val s = scene ?: return
+        if (on && activeClip() == null) { message = "Create or select a clip first (Clips)"; return }
+        if (!on) stopPlay()
+        s.useClip = on
+        ikTarget = null
+        revision++
+        frameTick++
+    }
+
+    fun showBones(v: Boolean) { scene?.rigVisible = v; revision++ }
+
+    // ----- bones -----
+
+    fun selectBone(id: String?) { selectedBoneId = id; ikTarget = null; revision++; frameTick++ }
+
+    fun addBone() {
+        val s = scene ?: return
+        if (animateMode) { message = "Switch to Setup to add bones"; return }
+        val parent = selectedBone()
+        val b = Bone(name = "Bone ${s.bones.size + 1}", parentId = parent?.id,
+            pos = if (parent != null) floatArrayOf(0f, 0.2f, 0f) else floatArrayOf(0f, 1f, 0f))
+        s.bones.add(b)
+        selectedBoneId = b.id
+        changed()
+    }
+
+    fun deleteBone() {
+        val s = scene ?: return
+        val b = selectedBone() ?: return
+        if (animateMode) { message = "Switch to Setup to delete bones"; return }
+        val dead = HashSet<String>()
+        dead.add(b.id)
+        var grew = true
+        while (grew) {
+            grew = false
+            for (x in s.bones) {
+                val pid = x.parentId
+                if (pid != null && dead.contains(pid) && dead.add(x.id)) grew = true
+            }
+        }
+        s.bones.removeAll { it.id in dead }
+        s.objects.forEach { o -> val bid = o.boneId; if (bid != null && dead.contains(bid)) o.boneId = null }
+        s.clips.forEach { c -> dead.forEach { c.tracks.remove(it) } }
+        selectedBoneId = null
+        changed()
+    }
+
+    fun renameBone(b: Bone, name: String) { b.name = name.ifBlank { "Bone" }; changed() }
+
+    fun bindSelectedObject() {
+        val o = selected() ?: run { message = "Select an object first (Model tab)"; return }
+        val b = selectedBone() ?: run { message = "Select a bone first"; return }
+        if (animateMode) { message = "Switch to Setup before binding"; return }
+        o.boneId = b.id
+        changed()
+        message = "${o.name} bound to ${b.name}"
+    }
+
+    fun unbindSelectedObject() {
+        val o = selected() ?: return
+        o.boneId = null
+        changed()
+    }
+
+    fun addCharacter() {
+        val s = scene ?: return
+        if (s.bones.isNotEmpty()) { message = "This scene already has a skeleton"; return }
+        if (s.objects.size + 20 > maxObjects) { message = "Not enough free object slots"; return }
+        s.useClip = false
+        CharacterFactory.addHumanoid(s)
+        selectedBoneId = s.bones.firstOrNull()?.id
+        s.frame = 0f
+        changed()
+        message = "Humanoid added: 20 bones, 11 animation clips"
+    }
+
+    // ----- clips -----
+
+    fun newClip() {
+        val s = scene ?: return
+        val c = Clip(name = "Clip ${s.clips.size + 1}")
+        s.clips.add(c)
+        s.activeClipId = c.id
+        s.frame = 0f
+        changed()
+        frameTick++
+    }
+
+    fun selectClip(id: String) {
+        val s = scene ?: return
+        stopPlay()
+        s.activeClipId = id
+        s.frame = 0f
+        revision++
+        frameTick++
+        markDirty()
+    }
+
+    fun deleteClip() {
+        val s = scene ?: return
+        val c = activeClip() ?: return
+        stopPlay()
+        s.clips.remove(c)
+        s.activeClipId = s.clips.firstOrNull()?.id
+        if (s.activeClipId == null) s.useClip = false
+        s.frame = 0f
+        changed()
+        frameTick++
+    }
+
+    fun duplicateClip() {
+        val s = scene ?: return
+        val c = activeClip() ?: return
+        val n = Clip(name = "${c.name} copy", length = c.length, fps = c.fps, loop = c.loop)
+        for ((bid, tr) in c.tracks) {
+            val t2 = java.util.concurrent.ConcurrentSkipListMap<Int, BoneKey>()
+            for ((f, k) in tr) t2[f] = k.copy()
+            n.tracks[bid] = t2
+        }
+        s.clips.add(n)
+        s.activeClipId = n.id
+        changed()
+    }
+
+    fun renameClip(name: String) { activeClip()?.name = name.ifBlank { "Clip" }; changed() }
+
+    fun setClipLength(n: Int) {
+        val c = activeClip() ?: return
+        val len = n.coerceIn(2, 240)
+        c.length = len
+        c.tracks.values.forEach { tr -> tr.keys.filter { it >= len }.forEach { tr.remove(it) } }
+        scene?.let { if (it.frame >= len) it.frame = (len - 1).toFloat() }
+        changed()
+        frameTick++
+    }
+
+    fun setClipFps(v: Int) { activeClip()?.fps = v; changed() }
+    fun toggleLoop() { activeClip()?.let { it.loop = !it.loop }; changed() }
+
+    // ----- timeline & keys -----
+
+    fun currentFrameInt(): Int = Math.round(scene?.frame ?: 0f)
+
+    fun setFrame(f: Int) {
+        val s = scene ?: return
+        val c = activeClip() ?: return
+        if (playing) stopPlay()
+        s.frame = f.coerceIn(0, c.length - 1).toFloat()
+        ikTarget = null
+        revision++
+        frameTick++
+    }
+
+    fun hasKey(boneId: String?, f: Int): Boolean {
+        if (boneId == null) return false
+        return activeClip()?.tracks?.get(boneId)?.containsKey(f) == true
+    }
+
+    private fun putKey(c: Clip, b: Bone, f: Int, k: BoneKey) {
+        c.tracks.getOrPut(b.id) { java.util.concurrent.ConcurrentSkipListMap() }[f.coerceIn(0, c.length - 1)] = k
+    }
+
+    fun keyBone() {
+        val s = scene ?: return
+        val c = activeClip() ?: run { message = "No active clip"; return }
+        val b = selectedBone() ?: run { message = "Select a bone first"; return }
+        if (!s.useClip) { message = "Switch to Animate to set keys"; return }
+        putKey(c, b, currentFrameInt(), Rig.poseOf(s, b))
+        changed()
+        frameTick++
+    }
+
+    fun keyAll() {
+        val s = scene ?: return
+        val c = activeClip() ?: run { message = "No active clip"; return }
+        if (!s.useClip) { message = "Switch to Animate to set keys"; return }
+        val f = currentFrameInt()
+        s.bones.forEach { putKey(c, it, f, Rig.poseOf(s, it)) }
+        changed()
+        frameTick++
+    }
+
+    fun deleteKey() {
+        val c = activeClip() ?: return
+        val b = selectedBone() ?: return
+        c.tracks[b.id]?.remove(currentFrameInt())
+        changed()
+        frameTick++
+    }
+
+    fun clearBoneKeys() {
+        val c = activeClip() ?: return
+        val b = selectedBone() ?: return
+        c.tracks.remove(b.id)
+        changed()
+        frameTick++
+    }
+
+    // ----- pose editing -----
+
+    fun poseOf(b: Bone): BoneKey = scene?.let { Rig.poseOf(it, b) } ?: BoneKey(b.pos, b.rot, b.scl)
+
+    private fun writePose(b: Bone, ch: Int, vals: FloatArray) {
+        val s = scene ?: return
+        if (!s.useClip) {
+            val dst = when (ch) { 0 -> b.pos; 1 -> b.rot; else -> b.scl }
+            for (i in 0..2) dst[i] = if (ch == 2) vals[i].coerceAtLeast(0.01f) else vals[i]
+        } else {
+            val c = activeClip() ?: run { message = "Create or select a clip first (Clips)"; return }
+            val k = Rig.poseOf(s, b)
+            val dst = when (ch) { 0 -> k.pos; 1 -> k.rot; else -> k.scl }
+            for (i in 0..2) dst[i] = if (ch == 2) vals[i].coerceAtLeast(0.01f) else vals[i]
+            putKey(c, b, currentFrameInt(), k)
+        }
+    }
+
+    /** ch: 0 position, 1 rotation (deg), 2 scale. In Animate mode this auto-keys the current frame. */
+    fun editBone(b: Bone, ch: Int, axis: Int, v: Float) {
+        val k = poseOf(b)
+        val cur = when (ch) { 0 -> k.pos; 1 -> k.rot; else -> k.scl }.copyOf()
+        cur[axis] = v
+        writePose(b, ch, cur)
+        changed()
+        frameTick++
+    }
+
+    // ----- viewport interaction in the rig workspace -----
+
+    private fun rigDrag(dx: Float, dy: Float, viewH: Float) {
+        val s = scene ?: return
+        val b = selectedBone() ?: return
+        when (mode) {
+            TransformMode.ROTATE -> {
+                val k = poseOf(b)
+                val r = k.rot.copyOf()
+                r[1] += dx * 0.5f
+                r[0] += dy * 0.5f
+                writePose(b, 1, r)
+                changed()
+            }
+            TransformMode.IK -> {
+                val path = Rig.path(s, b.id)
+                if (path.size < 2) { message = "Pick a bone that has a parent for IK"; return }
+                if (ikTarget == null) ikTarget = Rig.endPosition(s, path)
+                val t = ikTarget ?: return
+                val (r, u) = camVectors().let { it[0] to it[1] }
+                val c = s.camera
+                val k = c.dist * 0.828f / viewH
+                for (i in 0..2) t[i] += r[i] * dx * k - u[i] * dy * k
+                val sol = Rig.solveIk(s, path, 2, t) ?: return
+                sol.first.forEachIndexed { i, cb ->
+                    writePose(cb, 1, floatArrayOf(sol.second[i * 3], sol.second[i * 3 + 1], sol.second[i * 3 + 2]))
+                }
+                changed()
+            }
+            else -> {}
+        }
+        frameTick++
+    }
+
+    fun endDrag() { ikTarget = null }
+
+    fun pickBone(px: Float, py: Float, vw: Float, vh: Float) {
+        val s = scene ?: return
+        if (s.bones.isEmpty()) return
+        val vp = Cam3D.viewProj(s.camera, vw / vh)
+        val world = Rig.compute(s).poseWorld
+        var best: String? = null
+        var bd = 56f * 56f
+        for (b in s.bones) {
+            val w = world[b.id] ?: continue
+            val out = FloatArray(4)
+            Matrix.multiplyMV(out, 0, vp, 0, floatArrayOf(w[12], w[13], w[14], 1f), 0)
+            if (out[3] <= 0f) continue
+            val sx = (out[0] / out[3] * 0.5f + 0.5f) * vw
+            val sy = (1f - (out[1] / out[3] * 0.5f + 0.5f)) * vh
+            val d = (sx - px) * (sx - px) + (sy - py) * (sy - py)
+            if (d < bd) { bd = d; best = b.id }
+        }
+        selectBone(best)
+    }
+
+    // ----- playback -----
+
+    fun togglePlay() { if (playing) stopPlay() else startPlay() }
+
+    private fun startPlay() {
+        val s = scene ?: return
+        val clip = activeClip() ?: run { message = "Select a clip first (Clips)"; return }
+        s.useClip = true
+        playing = true
+        playJob = viewModelScope.launch {
+            var last = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(16)
+                val now = SystemClock.elapsedRealtime()
+                val dt = (now - last) / 1000f
+                last = now
+                var f = s.frame + dt * clip.fps
+                if (f >= clip.length) {
+                    if (clip.loop) f %= clip.length.toFloat() else {
+                        s.frame = (clip.length - 1).toFloat()
+                        revision++
+                        frameTick++
+                        playing = false
+                        break
+                    }
+                }
+                s.frame = f
+                revision++
+                frameTick++
+            }
+        }
+    }
+
+    fun stopPlay() {
+        playJob?.cancel()
+        playing = false
     }
 }

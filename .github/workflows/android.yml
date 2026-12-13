@@ -44,6 +44,10 @@ jobs:
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --stacktrace
 
+      - name: Lint (non-blocking report)
+        continue-on-error: true
+        run: gradle :app:lintDebug --stacktrace
+
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
 
@@ -71,6 +75,14 @@ jobs:
         with:
           name: FatiXPaint-release-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
 
       - name: Upload failure logs
         if: failure()

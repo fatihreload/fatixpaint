@@ -2,6 +2,7 @@ package com.fatih.fatixpaint.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -24,8 +25,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fatih.fatixpaint.FatiXApp
 import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.DeviceProfile
+import com.fatih.fatixpaint.core.ExportGuard
+import com.fatih.fatixpaint.core.MemoryPressure
+import com.fatih.fatixpaint.data.ProjectFormat
+import kotlinx.coroutines.flow.first
 import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.Frame
+import com.fatih.fatixpaint.core.HybridInfo
+import com.fatih.fatixpaint.core.HybridMath
+import com.fatih.fatixpaint.core.Rig
+import com.fatih.fatixpaint.core.Scene3D
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
 import com.fatih.fatixpaint.core.PixelOps
@@ -79,6 +89,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var loadStarted = false
     private var dirty = false
     private var autosaveJob: Job? = null
+    private var autosaveMs = 2500L
 
     private val undoStack = ArrayDeque<UndoEntry>()
     private val redoStack = ArrayDeque<UndoEntry>()
@@ -103,7 +114,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 entity = e
                 projectName = e.name
                 doc = lp.doc
-                maxUndo = (48L * 1024 * 1024 / (lp.doc.width.toLong() * lp.doc.height * 4)).toInt().coerceIn(3, 12)
+                maxUndo = (48L * 1024 * 1024 / (lp.doc.width.toLong() * lp.doc.height * 4)).toInt()
+                    .coerceIn(3, DeviceProfile.undoSteps(DeviceProfile.detect(getApplication<Application>())))
+                autosaveMs = (getApplication<Application>() as FatiXApp).settings.autosaveMs.first()
                 activeLayerIndex = lp.doc.activeLayer.coerceIn(0, lp.doc.layers.size - 1)
                 lp.anim?.let { a ->
                     animFrames = a.frames
@@ -115,6 +128,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     onionOpacity = a.onionOpacity
                     boundFrame = -1
                     bindFrame(a.current)
+                }
+                lp.scene?.let { sc ->
+                    hybridScene = sc
+                    hybrid = lp.hybrid ?: HybridInfo()
+                    isHybrid = true
                 }
                 loaded = true
             } catch (t: Throwable) {
@@ -133,11 +151,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val snap = d.snapshot()
         snap.activeLayer = activeLayerIndex
         val animSnap = if (isAnim) buildAnimSnap(snap, touchedIds) else null
+        val sceneJson = hybridScene?.toJson()
+        val sceneTex = HashMap<String, Bitmap>()
+        hybridScene?.let { sc -> sc.usedTextureIds().forEach { id -> sc.textures[id]?.let { sceneTex[id] = it } } }
+        val hy = hybrid
         val name = projectName
         viewModelScope.launch {
             saving = true
             try {
-                repo.save(e.copy(name = name), snap, animSnap)
+                repo.save(e.copy(name = name), snap, animSnap, sceneJson, hy, sceneTex)
                 dirty = false
             } catch (t: Throwable) {
                 error = "Save failed: ${t.message}"
@@ -156,8 +178,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         dirty = true
         autosaveJob?.cancel()
+        if (autosaveMs <= 0L) return
         autosaveJob = viewModelScope.launch {
-            delay(2500)
+            delay(autosaveMs)
             save()
         }
     }
@@ -202,6 +225,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var targetCanvas: Canvas? = null
     private var strokeLayer: PaintLayer? = null
     private var undoBase: Bitmap? = null
+    private var savedTool: Tool? = null
     var strokeActive = false; private set
     private var lastX = 0f; private var lastY = 0f; private var lastP = 1f
     private var rawX = 0f; private var rawY = 0f; private var rawP = 1f
@@ -279,13 +303,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         toNext = pos - dist
     }
 
-    fun beginStroke(x: Float, y: Float, p: Float): Boolean {
+    fun beginStroke(x: Float, y: Float, p: Float, eraser: Boolean = false): Boolean {
         val d = doc ?: return false
-        if (playing || exporting) return false
+        if (playing || exporting || baking) return false
         val layer = d.layers.getOrNull(activeLayerIndex) ?: return false
         if (layer.locked || !layer.visible) {
             message = "Active layer is locked or hidden"
             return false
+        }
+        if (eraser && tool != Tool.ERASER) {
+            savedTool = tool
+            tool = Tool.ERASER
         }
         undoBase = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
         strokeLayer = layer
@@ -352,6 +380,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun clearStrokeState() {
+        savedTool?.let { tool = it }
+        savedTool = null
         strokeActive = false
         strokeLayer = null
         undoBase = null
@@ -403,7 +433,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun tapTool(x: Float, y: Float) {
         val d = doc ?: return
-        if (playing || exporting) return
+        if (playing || exporting || baking) return
         when (tool) {
             Tool.FILL -> {
                 val layer = d.layers.getOrNull(activeLayerIndex) ?: return
@@ -590,7 +620,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var exportJob: Job? = null
 
     private fun busy(): Boolean {
-        if (playing || exporting) { message = "Stop playback/export first"; return true }
+        if (playing || exporting || baking) { message = "Stop playback/export/baking first"; return true }
         return false
     }
 
@@ -616,6 +646,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         d.layers.forEach { l ->
             val cel = f.cels[l.id]
             if (cel != null) {
+                ProjectFormat.invalidate(cel)
                 l.bitmap = cel
                 l.touched = true
             } else {
@@ -658,7 +689,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectFrame(i: Int) {
-        if (exporting) return
+        if (exporting || baking) return
         if (playing) stopPlay()
         if (i == boundFrame) { currentFrame = i; return }
         bindFrame(i)
@@ -724,7 +755,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() { if (playing) stopPlay() else startPlay() }
 
     private fun startPlay() {
-        if (!isAnim || exporting || strokeActive) return
+        if (!isAnim || exporting || baking || strokeActive) return
         flushCurrent()
         playing = true
         playJob = viewModelScope.launch {
@@ -772,7 +803,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportAnimation(uri: Uri, o: ExportOpts) {
         val d = doc ?: return
-        if (!isAnim || playing || exporting) return
+        if (!isAnim || playing || exporting || baking) return
         flushCurrent()
         val frames = animFrames.toList()
         val fpsNow = fps
@@ -781,6 +812,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             exportProgress = 0f
             val app = getApplication<Application>()
             val tmp = File(app.cacheDir, "export_tmp.${o.format}")
+            ExportGuard.begin(app)
             try {
                 withContext(Dispatchers.Default) {
                     val th0 = if (o.height == 0) d.height else o.height
@@ -792,7 +824,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (th < 2) th = 2
                     val mp4 = o.format == "mp4"
                     val render = { i: Int -> renderFrame(d, frames[i], tw, th, mp4) }
-                    if (!mp4) {
+                    if (o.format == "zip") {
+                        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(tmp.outputStream())).use { z ->
+                            val total = frames.sumOf { it.hold }.coerceAtLeast(1)
+                            var n = 0
+                            for (f in frames) {
+                                val bmp = renderFrame(d, f, tw, th, false)
+                                try {
+                                    repeat(f.hold) {
+                                        if (!isActive) throw CancellationException("cancelled")
+                                        n++
+                                        z.putNextEntry(java.util.zip.ZipEntry("frame_%04d.png".format(n)))
+                                        bmp.compress(Bitmap.CompressFormat.PNG, 100, z)
+                                        z.closeEntry()
+                                        exportProgress = n.toFloat() / total
+                                    }
+                                } finally {
+                                    bmp.recycle()
+                                }
+                            }
+                        }
+                    } else if (!mp4) {
                         val delays = IntArray(frames.size) { (frames[it].hold * 100f / fpsNow).roundToInt() }
                         GifExporter.export(tmp, tw, th, (d.background ushr 24) == 0, delays, render, { exportProgress = it }, { !isActive })
                     } else {
@@ -816,8 +868,166 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 error = "Export failed: ${t.message}"
             } finally {
                 exporting = false
+                ExportGuard.end(app)
                 tmp.delete()
             }
         }
+    }
+
+    // ================= Phase 5: hybrid 2D + 3D =================
+
+    var isHybrid by mutableStateOf(false); private set
+    var hybridScene: Scene3D? = null; private set
+    var hybrid: HybridInfo? = null; private set
+    var baking by mutableStateOf(false); private set
+    var bakeProgress by mutableFloatStateOf(0f); private set
+    private var bakeJob: Job? = null
+
+    /** Called when the embedded 3D scene was edited. */
+    fun sceneEdited() { markDirty(false) }
+
+    fun cancelBake() { bakeJob?.cancel() }
+
+    /**
+     * Renders the embedded 3D scene (its clip + camera) once per 2D frame into a dedicated "3D render"
+     * track, so it plays, exports and can be drawn over like any other 2D track.
+     */
+    fun bakeScene(turntable: Boolean, matchLength: Boolean) {
+        val d = doc ?: return
+        val sc = hybridScene ?: return
+        val hy = hybrid ?: return
+        if (busy() || strokeActive) return
+        flushCurrent()
+        hy.turntable = turntable
+        hy.matchLength = matchLength
+        val clip = Rig.activeClip(sc)
+        val pf = fps
+        if (matchLength && clip != null) {
+            val needed = HybridMath.framesNeeded(clip.length, clip.fps, pf)
+            while (animFrames.size < needed) animFrames.add(Frame())
+        }
+        val n = animFrames.size
+        val bytes = d.width.toLong() * d.height * 4 * n
+        if (bytes > Runtime.getRuntime().maxMemory() * 0.45) {
+            message = "Too many frames for this canvas size to bake (try a smaller canvas)"
+            return
+        }
+        var track = d.layers.firstOrNull { it.id == hy.bakeTrackId }
+        if (track == null) {
+            track = PaintLayer(name = "3D render", bitmap = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888), touched = false)
+            d.layers.add(0, track)
+            activeLayerIndex += 1
+            hy.bakeTrackId = track.id
+            layersTick++
+        }
+        val trackId = track.id
+        val copy = Scene3D.fromJson(sc.toJson(), sc.textures)
+        copy.useClip = clip != null
+        val copyClip = Rig.activeClip(copy)
+        val baseYaw = copy.camera.yaw
+        val w = d.width
+        val h = d.height
+        bakeJob = viewModelScope.launch {
+            baking = true
+            bakeProgress = 0f
+            try {
+                val bitmaps = withContext(Dispatchers.Default) {
+                    OffscreenGl.render(copy, w, h, n, { i ->
+                        if (copyClip != null) copy.frame = HybridMath.clipFrame(i, pf, copyClip.fps, copyClip.length, copyClip.loop)
+                        if (turntable) copy.camera.yaw = baseYaw + 360f * i / n
+                    }, { bakeProgress = it }, { !isActive })
+                }
+                for (i in 0 until n) animFrames[i].cels[trackId] = bitmaps[i]
+                val cur = currentFrame.coerceIn(0, animFrames.size - 1)
+                boundFrame = -1
+                bindFrame(cur)
+                layersTick++
+                revision++
+                markDirty(false)
+                message = "3D scene baked into $n frames (track “3D render”)"
+            } catch (e: CancellationException) {
+                message = "Baking cancelled"
+            } catch (t: Throwable) {
+                error = "3D render failed: ${t.message}"
+            } finally {
+                baking = false
+            }
+        }
+    }
+
+    /** Imports images as consecutive frames on the active track, starting at the current frame. */
+    fun importImageSequence(uris: List<Uri>) {
+        val d = doc ?: return
+        if (!isAnim || busy()) return
+        val layer = d.layers.getOrNull(activeLayerIndex) ?: return
+        if (layer.locked) { message = "Active track is locked"; return }
+        val sorted = uris.sortedBy { it.lastPathSegment ?: it.toString() }
+        flushCurrent()
+        val start = boundFrame.coerceAtLeast(0)
+        if (start + sorted.size > 240) { message = "A project can have at most 240 frames"; return }
+        val bytes = d.width.toLong() * d.height * 4 * sorted.size
+        if (bytes > Runtime.getRuntime().maxMemory() * 0.4) { message = "Too many images for this canvas size"; return }
+        val cr = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            try {
+                val bmps = withContext(Dispatchers.IO) {
+                    sorted.map { uri ->
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+                        var sample = 1
+                        while (bounds.outWidth / (sample * 2) >= d.width && bounds.outHeight / (sample * 2) >= d.height) sample *= 2
+                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        val src = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) }
+                            ?: throw java.io.IOException("Cannot read an image")
+                        val out = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888)
+                        val sc = minOf(d.width.toFloat() / src.width, d.height.toFloat() / src.height)
+                        val dw = src.width * sc
+                        val dh = src.height * sc
+                        val c = Canvas(out)
+                        c.drawBitmap(src, null, android.graphics.RectF((d.width - dw) / 2f, (d.height - dh) / 2f, (d.width + dw) / 2f, (d.height + dh) / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
+                        src.recycle()
+                        out
+                    }
+                }
+                bmps.forEachIndexed { k, b ->
+                    val fi = start + k
+                    while (animFrames.size <= fi) animFrames.add(Frame())
+                    animFrames[fi].cels[layer.id] = b
+                }
+                boundFrame = -1
+                bindFrame(start)
+                markDirty(false)
+                message = "Imported ${bmps.size} images as frames"
+            } catch (t: Throwable) {
+                error = "Import failed: ${t.message}"
+            }
+        }
+    }
+
+    // ================= Phase 6: polish =================
+
+    /** Saves only if something changed since the last successful save (avoids rewriting big projects for nothing). */
+    fun saveIfDirty(onDone: () -> Unit = {}) {
+        if (dirty) save(onDone) else onDone()
+    }
+
+    private val memListener: (Int) -> Unit = { level ->
+        if (level in 10..15 || level >= 60) {
+            viewModelScope.launch {
+                if (!strokeActive && (undoStack.isNotEmpty() || redoStack.isNotEmpty())) {
+                    clearUndo()
+                    message = "Low memory: undo history cleared to keep the app stable"
+                }
+            }
+        }
+    }
+
+    init {
+        MemoryPressure.add(memListener)
+    }
+
+    override fun onCleared() {
+        MemoryPressure.remove(memListener)
+        super.onCleared()
     }
 }

@@ -72,21 +72,24 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fatih.fatixpaint.core.MeshKind
+import com.fatih.fatixpaint.core.Scene3D
 import com.fatih.fatixpaint.core.SceneObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit) {
+fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded: Scene3D? = null, onEmbeddedChanged: (() -> Unit)? = null) {
     val vm: Scene3DViewModel = viewModel(key = "scene-$projectId-$session")
-    LaunchedEffect(projectId) { vm.load(projectId) }
+    LaunchedEffect(projectId) {
+        if (embedded != null) vm.attachEmbedded(embedded, "3D scene", onEmbeddedChanged ?: {}) else vm.load(projectId)
+    }
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.save() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.saveIfDirty() }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    val exit = { vm.save { vm.release(); onExit() } }
+    val exit = { vm.saveIfDirty { vm.release(); onExit() } }
     BackHandler { exit() }
 
     val snackbar = remember { SnackbarHostState() }

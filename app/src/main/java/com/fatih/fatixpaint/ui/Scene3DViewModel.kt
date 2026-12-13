@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import com.fatih.fatixpaint.FatiXApp
 import android.opengl.Matrix
 import android.os.SystemClock
@@ -56,6 +57,8 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     private var entity: ProjectEntity? = null
     private var loadStarted = false
     private var autosaveJob: Job? = null
+    private var autosaveMs = 2000L
+    private var dirty = false
     private val maxObjects = 200
 
     fun load(projectId: String) {
@@ -68,6 +71,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
                 entity = e
                 projectName = e.name
                 scene = s
+                autosaveMs = (getApplication<Application>() as FatiXApp).settings.autosaveMs.first()
                 loaded = true
             } catch (t: Throwable) {
                 error = "Could not open project: ${t.message}"
@@ -78,11 +82,17 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun selected(): SceneObject? = scene?.objects?.firstOrNull { it.id == selectedId }
 
     private fun markDirty() {
+        dirty = true
         autosaveJob?.cancel()
+        if (autosaveMs <= 0L) return
         autosaveJob = viewModelScope.launch {
-            delay(2000)
+            delay(autosaveMs)
             save()
         }
+    }
+
+    fun saveIfDirty(onDone: () -> Unit = {}) {
+        if (dirty) save(onDone) else onDone()
     }
 
     fun changed() {
@@ -90,7 +100,20 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         markDirty()
     }
 
+    private var host: (() -> Unit)? = null
+
+    /** Embedded mode (hybrid project): the scene belongs to the host; saving just notifies it. */
+    fun attachEmbedded(s: Scene3D, title: String, onChanged: () -> Unit) {
+        if (loadStarted) return
+        loadStarted = true
+        scene = s
+        projectName = title
+        host = onChanged
+        loaded = true
+    }
+
     fun save(onDone: () -> Unit = {}) {
+        host?.let { it(); dirty = false; onDone(); return }
         val s = scene
         val e = entity
         if (s == null || e == null) { onDone(); return }
@@ -104,6 +127,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
             saving = true
             try {
                 repo.saveScene(e.copy(name = name), json, tex)
+                dirty = false
             } catch (t: Throwable) {
                 error = "Save failed: ${t.message}"
             } finally {

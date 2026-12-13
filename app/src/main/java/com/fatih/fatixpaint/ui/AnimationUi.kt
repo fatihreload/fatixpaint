@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.FPS_PRESETS
+import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
 fun AnimTimeline(vm: EditorViewModel) {
@@ -131,6 +132,7 @@ fun ExportDialog(onDismiss: () -> Unit, onConfirm: (ExportOpts) -> Unit) {
     var format by remember { mutableStateOf("mp4") }
     var height by remember { mutableIntStateOf(720) }
     var quality by remember { mutableIntStateOf(1) }
+    val supported = remember { Mp4Support.supportedHeights() }
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Export animation") },
         text = {
@@ -139,10 +141,11 @@ fun ExportDialog(onDismiss: () -> Unit, onConfirm: (ExportOpts) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(format == "mp4", { format = "mp4" }, label = { Text("MP4") })
                     FilterChip(format == "gif", { format = "gif" }, label = { Text("GIF") })
+                    FilterChip(format == "zip", { format = "zip" }, label = { Text("PNG sequence (.zip)") })
                 }
                 Text("Height", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "Canvas size", 480 to "480p", 720 to "720p", 1080 to "1080p").forEach { (v, l) ->
+                    (listOf(0 to "Canvas size") + supported.filter { format == "mp4" || it <= 1080 }.map { it to (if (it == 2160) "4K (2160p)" else "${it}p") }).forEach { (v, l) ->
                         FilterChip(height == v, { height = v }, label = { Text(l) })
                     }
                 }
@@ -151,12 +154,12 @@ fun ExportDialog(onDismiss: () -> Unit, onConfirm: (ExportOpts) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Low", "Medium", "High").forEachIndexed { i, l -> FilterChip(quality == i, { quality = i }, label = { Text(l) }) }
                     }
-                } else {
+                } else if (format == "gif") {
                     Text("GIF timing is rounded to 1/100 s, so 60 FPS plays at about 50 FPS. Use 480p for small files.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(ExportOpts(format, height, quality)) }) { Text("Choose file…") } },
+        confirmButton = { TextButton(onClick = { onConfirm(ExportOpts(format, if (format == "mp4") height else height.coerceAtMost(1080), quality)) }) { Text("Choose file…") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
@@ -172,5 +175,49 @@ fun ExportProgressDialog(vm: EditorViewModel) {
             }
         },
         confirmButton = { TextButton(onClick = { vm.cancelExport() }) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun HybridDialog(vm: EditorViewModel, onEdit3D: () -> Unit, onDismiss: () -> Unit) {
+    var turntable by remember { mutableStateOf(vm.hybrid?.turntable ?: false) }
+    var match by remember { mutableStateOf(vm.hybrid?.matchLength ?: true) }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text("3D scene in this animation") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Edit the embedded 3D scene (objects, light, camera, rig and clips), then bake it: one 3D image is rendered per 2D frame " +
+                        "into the track “3D render”. Draw characters and effects on tracks above it; move the track in Layers to change depth.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedButton(onClick = onEdit3D) { Text("Edit 3D scene…") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Extend frames to the 3D clip length", Modifier.weight(1f))
+                    Switch(match, { match = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Camera turntable (orbit 360° over the timeline)", Modifier.weight(1f))
+                    Switch(turntable, { turntable = it })
+                }
+                Text("Baking replaces the contents of the “3D render” track. The 3D clip plays at real time against the project FPS.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDismiss(); vm.bakeScene(turntable, match) }) { Text("Bake 3D → frames") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+fun BakeProgressDialog(vm: EditorViewModel) {
+    AlertDialog(
+        onDismissRequest = {}, title = { Text("Rendering 3D scene") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LinearProgressIndicator(progress = { vm.bakeProgress }, modifier = Modifier.fillMaxWidth())
+                Text("${(vm.bakeProgress * 100).toInt()}%")
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.cancelBake() }) { Text("Cancel") } }
     )
 }

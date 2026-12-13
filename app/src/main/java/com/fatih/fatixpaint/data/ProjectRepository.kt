@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import com.fatih.fatixpaint.core.AnimInfo
 import com.fatih.fatixpaint.core.Frame
+import com.fatih.fatixpaint.core.HybridInfo
 import com.fatih.fatixpaint.core.PaintDocument
 import com.fatih.fatixpaint.core.PaintLayer
 import com.fatih.fatixpaint.core.Scene3D
@@ -44,17 +45,24 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
             val doc = PaintDocument(w, h, bg, mutableListOf(PaintLayer(name = "Layer 1", bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888))))
             val now = System.currentTimeMillis()
             try {
-                val anim = if (type == "Animation") AnimInfo(fps, mutableListOf(Frame())) else null
-                write(ProjectEntity(id, name, type, w, h, now, now, "New"), doc, anim)
+                val anim = if (type == "Animation" || type == "Hybrid") AnimInfo(fps, mutableListOf(Frame())) else null
+                val sj = if (type == "Hybrid") Scene3D.default().toJson() else null
+                write(ProjectEntity(id, name, type, w, h, now, now, "New"), doc, anim, sj, if (sj != null) HybridInfo() else null)
             } finally {
                 doc.recycle()
             }
             id
         }
 
-    suspend fun save(e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null) = withContext(Dispatchers.IO) { write(e, doc, anim) }
+    suspend fun save(
+        e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null,
+        sceneJson: JSONObject? = null, hybrid: HybridInfo? = null, textures: Map<String, Bitmap> = emptyMap()
+    ) = withContext(Dispatchers.IO) { write(e, doc, anim, sceneJson, hybrid, textures) }
 
-    private suspend fun write(e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null) {
+    private suspend fun write(
+        e: ProjectEntity, doc: PaintDocument, anim: AnimInfo? = null,
+        sceneJson: JSONObject? = null, hybrid: HybridInfo? = null, textures: Map<String, Bitmap> = emptyMap()
+    ) {
         mutex.withLock {
             val now = System.currentTimeMillis()
             val meta = ProjectFormat.Meta(e.id, e.name, e.type, e.createdAt, now)
@@ -62,7 +70,7 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
             try {
                 val target = file(e.id)
                 val tmp = File(dir, "${e.id}.tmp")
-                tmp.outputStream().use { ProjectFormat.write(it, meta, doc, thumb, anim) }
+                tmp.outputStream().use { ProjectFormat.write(it, meta, doc, thumb, anim, sceneJson, hybrid, textures) }
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 thumbFile(e.id).outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 90, it) }
             } finally {
@@ -171,5 +179,67 @@ class ProjectRepository(private val ctx: Context, private val dao: ProjectDao) {
             Files.move(tmp.toPath(), file(e.id).toPath(), StandardCopyOption.REPLACE_EXISTING)
             dao.upsert(e.copy(modifiedAt = now, status = "Saved"))
         }
+    }
+
+    // ---------- backup / restore / storage ----------
+
+    suspend fun storageUsed(): Long = withContext(Dispatchers.IO) {
+        (dir.listFiles()?.sumOf { it.length() } ?: 0L) + (thumbs.listFiles()?.sumOf { it.length() } ?: 0L)
+    }
+
+    /** Writes every project into one zip. Returns the number of projects saved. */
+    suspend fun backupTo(uri: Uri): Int = withContext(Dispatchers.IO) {
+        var count = 0
+        mutex.withLock {
+            ctx.contentResolver.openOutputStream(uri, "w").use { out ->
+                requireNotNull(out) { "Cannot write to the selected location" }
+                java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(out)).use { z ->
+                    z.setLevel(1)
+                    for (p in dao.all()) {
+                        val f = file(p.id)
+                        if (!f.exists()) continue
+                        val safe = p.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").take(40).trim().ifEmpty { "project" }
+                        z.putNextEntry(java.util.zip.ZipEntry("projects/$safe-${p.id.take(8)}.fatixpaint"))
+                        f.inputStream().use { it.copyTo(z) }
+                        z.closeEntry()
+                        count++
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    /** Adds every project from a backup zip as a NEW project (existing projects are never overwritten). */
+    suspend fun restoreFrom(uri: Uri): Int = withContext(Dispatchers.IO) {
+        var count = 0
+        ctx.contentResolver.openInputStream(uri).use { ins ->
+            requireNotNull(ins) { "Cannot open the selected file" }
+            java.util.zip.ZipInputStream(java.io.BufferedInputStream(ins)).use { z ->
+                var e = z.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory && e.name.endsWith(".fatixpaint")) {
+                        val id = UUID.randomUUID().toString()
+                        val tmp = File(dir, "$id.import")
+                        try {
+                            tmp.outputStream().use { z.copyTo(it) }
+                            val m = tmp.inputStream().use { ProjectFormat.readManifest(it) }
+                            val thumb = tmp.inputStream().use { ProjectFormat.readEntry(it, ProjectFormat.THUMB) }
+                            Files.move(tmp.toPath(), file(id).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                            if (thumb != null) thumbFile(id).writeBytes(thumb)
+                            val now = System.currentTimeMillis()
+                            dao.upsert(ProjectEntity(id, m.optString("name", "Restored project"), m.optString("type", "Drawing"),
+                                m.getInt("width"), m.getInt("height"), now, now, "Restored"))
+                            count++
+                        } catch (t: Throwable) {
+                            tmp.delete()
+                            throw java.io.IOException("Backup entry “${e.name}” is invalid (${t.message}). $count projects were restored before it.")
+                        }
+                    }
+                    e = z.nextEntry
+                }
+            }
+        }
+        count
     }
 }

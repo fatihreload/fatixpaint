@@ -25,7 +25,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
+import com.fatih.fatixpaint.core.DeviceProfile
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,8 +96,13 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
     var showNew by remember { mutableStateOf(false) }
     var showNewAnim by remember { mutableStateOf(false) }
     var showNew3D by remember { mutableStateOf(false) }
+    var showNewHybrid by remember { mutableStateOf(false) }
     var new3DName by remember { mutableStateOf("3D Scene") }
     var showSettings by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
+    val autosave by vm.autosaveMs.collectAsState(initial = 2500L)
+    val used by produceState(0L, showSettings) { value = vm.storageUsed() }
+    val ctx = LocalContext.current
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var exportTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -104,6 +114,16 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val t = exportTarget
         if (uri != null && t != null) vm.export(t, uri)
+    }
+
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.backup(uri)
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.restore(uri)
+    }
+    val crashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) vm.saveCrash(uri)
     }
 
     LaunchedEffect(vm.message) {
@@ -128,6 +148,7 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                         Text("Fati-X Paint", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
                         Text("by Fatih", style = MaterialTheme.typography.bodySmall, color = FxCyan)
                     }
+                    IconButton(onClick = { showHelp = true }) { Icon(Icons.Default.Info, "Help") }
                     IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                 }
             }
@@ -154,7 +175,16 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                                 Text("Model & light", style = MaterialTheme.typography.labelSmall, color = FxCyan)
                             }
                         }
-                        listOf("Hybrid 2D+3D" to "Phase 5").forEach { (n, p) ->
+                        Card(
+                            Modifier.weight(1f).clickable { showNewHybrid = true },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f))
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("New Hybrid 2D+3D", style = MaterialTheme.typography.labelLarge)
+                                Text("Draw over 3D", style = MaterialTheme.typography.labelSmall, color = FxCyan)
+                            }
+                        }
+                        listOf<Pair<String, String>>().forEach { (n, p) ->
                             Card(
                                 Modifier.weight(1f),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -203,6 +233,12 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
             dismissButton = { TextButton(onClick = { showNew3D = false }) { Text("Cancel") } }
         )
     }
+    if (showNewHybrid) {
+        NewProjectDialog(isAnim = true, title = "New Hybrid 2D + 3D", onDismiss = { showNewHybrid = false }) { name, w, h, transparent, fps ->
+            showNewHybrid = false
+            vm.create(name, w, h, transparent, "Hybrid", fps, onOpen)
+        }
+    }
     if (showNewAnim) {
         NewProjectDialog(isAnim = true, onDismiss = { showNewAnim = false }) { name, w, h, transparent, fps ->
             showNewAnim = false
@@ -227,19 +263,59 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
         )
     }
     if (showSettings) {
+        val tier = DeviceProfile.detect(ctx)
         AlertDialog(
             onDismissRequest = { showSettings = false }, title = { Text("Settings") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Dark mode", Modifier.weight(1f))
                         Switch(dark, { vm.setDark(it) })
                     }
-                    Text("Fati-X Paint 0.1.0 (Phase 1: drawing, layers, projects).", style = MaterialTheme.typography.bodySmall)
-                    Text("Not yet available: 3D animation, audio, camera track, tilt sensitivity, blend modes, masks.", style = MaterialTheme.typography.bodySmall)
+                    Text("Autosave after last edit", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(2000L to "2 s", 5000L to "5 s", 15000L to "15 s", 0L to "Off").forEach { (ms, label) ->
+                            FilterChip(autosave == ms, { vm.setAutosave(ms) }, label = { Text(label) })
+                        }
+                    }
+                    Text("Projects are always saved when you leave the editor or the app goes to the background.", style = MaterialTheme.typography.bodySmall)
+                    Text("Device: ${tier.label} (${DeviceProfile.memoryClass(ctx)} MB app memory). Max canvas: ${DeviceProfile.maxDrawingPixels(tier) / 1000} k px drawing, ${DeviceProfile.maxAnimPixels(tier) / 1000} k px animation.", style = MaterialTheme.typography.bodySmall)
+                    Text("Storage used by projects: ${"%.1f".format(used / 1048576.0)} MB", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { showSettings = false; backupLauncher.launch("FatiXPaint-backup.zip") }, Modifier.fillMaxWidth()) { Text("Backup all projects…") }
+                    OutlinedButton(onClick = { showSettings = false; restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }, Modifier.fillMaxWidth()) { Text("Restore from backup…") }
+                    Text("Fati-X Paint 1.0.0 by Fatih.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }
+        )
+    }
+    if (showHelp) {
+        AlertDialog(
+            onDismissRequest = { showHelp = false }, title = { Text("Help & tips") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Drawing" to "One finger draws, two fingers pan and zoom. A stylus uses pressure; its eraser end or barrel button erases. Layers: tap a layer to select it, use the slider for opacity.",
+                        "2D animation" to "Add frames in the timeline, draw, and turn on onion skin (red = previous, green = next). Hold keeps a frame on screen longer. Export MP4, GIF or a PNG sequence from the ⋮ menu.",
+                        "3D" to "One finger orbits, two fingers pan and zoom. Tap an object to select it, then use Move/Rotate/Scale. Material, light and camera are in the Object and Scene panels.",
+                        "Rig & Animate" to "Add the humanoid (Bones panel) or build bones yourself, bind objects to bones in Setup, then switch to Animate and key poses on the timeline. Drag with IK to pose limbs.",
+                        "Hybrid" to "Create a Hybrid project, edit its 3D scene from the ⋮ menu, then Bake 3D → frames. Draw on tracks above the “3D render” track.",
+                        "Safety" to "Everything autosaves. Use Settings → Backup to keep a copy of all projects, and Export on a project card to share one file."
+                    ).forEach { (t, d) ->
+                        Text(t, style = MaterialTheme.typography.titleSmall)
+                        Text(d, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } }
+        )
+    }
+    vm.crashReport?.let { _ ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissCrash() }, title = { Text("The app closed unexpectedly") },
+            text = { Text("Fati-X Paint stopped last time. Your projects are autosaved. You can save a crash report to send to the developer.") },
+            confirmButton = { TextButton(onClick = { crashLauncher.launch("FatiXPaint-crash.txt") }) { Text("Save report…") } },
+            dismissButton = { TextButton(onClick = { vm.dismissCrash() }) { Text("Dismiss") } }
         )
     }
 }
@@ -294,9 +370,10 @@ private val animPresets = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NewProjectDialog(isAnim: Boolean = false, onDismiss: () -> Unit, onCreate: (String, Int, Int, Boolean, Int) -> Unit) {
-    val ps = if (isAnim) animPresets else presets
-    val maxPixels = if (isAnim) 1_000_000L else 4_194_304L
+private fun NewProjectDialog(isAnim: Boolean = false, title: String? = null, onDismiss: () -> Unit, onCreate: (String, Int, Int, Boolean, Int) -> Unit) {
+    val tier = DeviceProfile.detect(LocalContext.current)
+    val maxPixels = if (isAnim) DeviceProfile.maxAnimPixels(tier) else DeviceProfile.maxDrawingPixels(tier)
+    val ps = (if (isAnim) animPresets else presets).filter { it.w.toLong() * it.h <= maxPixels }
     var name by remember { mutableStateOf(if (isAnim) "Animation" else "Untitled") }
     var sel by remember { mutableStateOf(0) } // index into ps; ps.size = custom
     var cw by remember { mutableStateOf("960") }
@@ -309,11 +386,11 @@ private fun NewProjectDialog(isAnim: Boolean = false, onDismiss: () -> Unit, onC
     val valid = w in 64..4096 && h in 64..4096 && w.toLong() * h <= maxPixels
 
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text(if (isAnim) "New 2D Animation" else "New Drawing") },
+        onDismissRequest = onDismiss, title = { Text(title ?: if (isAnim) "New 2D Animation" else "New Drawing") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                Text("Canvas size", style = MaterialTheme.typography.labelLarge)
+                Text("Canvas size (device limit ${maxPixels / 1000} k pixels)", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ps.forEachIndexed { i, p -> FilterChip(sel == i, { sel = i }, label = { Text(p.label) }) }
                     FilterChip(custom, { sel = ps.size }, label = { Text("Custom") })

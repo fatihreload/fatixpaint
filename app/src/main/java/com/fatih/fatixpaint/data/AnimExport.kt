@@ -2,6 +2,7 @@ package com.fatih.fatixpaint.data
 
 import android.graphics.Bitmap
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -287,5 +288,22 @@ object Mp4Exporter {
                 vb.put(y * vP.rowStride + x * vP.pixelStride, v.toByte())
             }
         }
+    }
+}
+
+/** Which output heights (16:9) the device's H.264 encoder can really handle (4K only where supported). */
+object Mp4Support {
+    fun supportedHeights(): List<Int> {
+        val infos = try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { ci ->
+                ci.isEncoder && ci.supportedTypes.any { it.equals("video/avc", true) }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        fun ok(w: Int, h: Int) = infos.any {
+            try { it.getCapabilitiesForType("video/avc").videoCapabilities.isSizeSupported(w, h) } catch (_: Exception) { false }
+        }
+        return listOf(480, 720, 1080, 1440, 2160).filter { h -> ok((h * 16 / 9 / 2) * 2, h) }
     }
 }

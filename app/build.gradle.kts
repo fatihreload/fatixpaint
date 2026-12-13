@@ -14,8 +14,8 @@ android {
         applicationId = "com.fatih.fatixpaint"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 6
+        versionName = "1.0.0"
     }
 
     signingConfigs {

@@ -97,12 +97,12 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.save() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.saveIfDirty() }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
 
-    val exit = { if (!vm.exporting) vm.save { vm.stopPlay(); vm.release(); onExit() } }
+    val exit = { if (!vm.exporting && !vm.baking) vm.saveIfDirty { vm.stopPlay(); vm.release(); onExit() } }
     BackHandler { exit() }
 
     val snackbar = remember { SnackbarHostState() }
@@ -113,10 +113,20 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
+    var showHybrid by remember { mutableStateOf(false) }
+    var show3D by remember { mutableStateOf(false) }
+    var embSession by remember { mutableStateOf(0) }
     var pendingOpts by remember { mutableStateOf<ExportOpts?>(null) }
     val mp4Launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { uri ->
         val o = pendingOpts
         if (uri != null && o != null) vm.exportAnimation(uri, o)
+    }
+    val zipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val o = pendingOpts
+        if (uri != null && o != null) vm.exportAnimation(uri, o)
+    }
+    val seqLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importImageSequence(uris)
     }
     val gifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { uri ->
         val o = pendingOpts
@@ -139,6 +149,14 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         return
     }
 
+    if (show3D) {
+        Scene3DScreen(
+            projectId = "embedded", session = embSession, onExit = { show3D = false; vm.sceneEdited() },
+            embedded = vm.hybridScene, onEmbeddedChanged = { vm.sceneEdited() }
+        )
+        return
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -154,7 +172,9 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                             DropdownMenuItem(text = { Text(if (vm.saving) "Saving…" else "Save now") }, onClick = { menu = false; vm.save() })
                             DropdownMenuItem(text = { Text("Fit canvas to screen") }, onClick = { menu = false; vm.fitTick++ })
                             DropdownMenuItem(text = { Text("Export PNG") }, onClick = { menu = false; exportLauncher.launch("${vm.projectName}.png") })
-                            if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
+                            if (vm.isHybrid) DropdownMenuItem(text = { Text("3D scene / bake…") }, onClick = { menu = false; vm.stopPlay(); showHybrid = true })
+                            if (vm.isAnim) DropdownMenuItem(text = { Text("Import image sequence…") }, onClick = { menu = false; vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) })
+                            if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF/PNG)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
                         }
                     }
                 }
@@ -215,10 +235,18 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
             showExport = false
             pendingOpts = o
             val base = vm.projectName.ifBlank { "animation" }
-            if (o.format == "gif") gifLauncher.launch("$base.gif") else mp4Launcher.launch("$base.mp4")
+            when (o.format) {
+                "gif" -> gifLauncher.launch("$base.gif")
+                "zip" -> zipLauncher.launch("$base.zip")
+                else -> mp4Launcher.launch("$base.mp4")
+            }
         }
     }
     if (vm.exporting) ExportProgressDialog(vm)
+    if (vm.baking) BakeProgressDialog(vm)
+    if (showHybrid) {
+        HybridDialog(vm, onEdit3D = { showHybrid = false; embSession++; show3D = true }) { showHybrid = false }
+    }
 }
 
 @Composable
@@ -259,7 +287,11 @@ private fun PaintCanvas(vm: EditorViewModel) {
                     val p0 = toDoc(down.position)
                     var multi = false
                     var drawing = false
-                    if (tool.paints) drawing = vm.beginStroke(p0.x, p0.y, pressure(down))
+                    if (tool.paints) {
+                        // stylus eraser end or barrel button = temporary eraser
+                        val erase = down.type == PointerType.Eraser || currentEvent.buttons.isSecondaryPressed
+                        drawing = vm.beginStroke(p0.x, p0.y, pressure(down), erase)
+                    }
                     do {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.count { it.pressed }

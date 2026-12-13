@@ -96,6 +96,7 @@ private class GlMesh(val vbo: Int, val ibo: Int, val count: Int)
 class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
     @Volatile var selectedId: String? = null
     @Volatile var selectedBoneId: String? = null
+    @Volatile var offscreen: Boolean = false
 
     private var width = 1
     private var height = 1
@@ -284,13 +285,13 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES20.glClearColor(0.07f, 0.05f, 0.12f, 1f)
+        if (offscreen) GLES20.glClearColor(0f, 0f, 0f, 0f) else GLES20.glClearColor(0.07f, 0.05f, 0.12f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val cam = scene.camera
         val vp = Cam3D.viewProj(cam, width.toFloat() / height)
         val eye = Cam3D.eye(cam)
 
-        if (scene.grid) {
+        if (scene.grid && !offscreen) {
             GLES20.glUseProgram(lineProg)
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             drawLines(vp, gridBuf, gridCount, 0.35f, 0.32f, 0.5f, 1f)
@@ -314,7 +315,7 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
         for (o in visible) if (o.material.alpha >= 0.999f) drawObject(o, vp, false, o.boneId?.let { skins[it] })
 
         val sel = selectedId
-        if (sel != null) {
+        if (sel != null && !offscreen) {
             visible.firstOrNull { it.id == sel }?.let { if (it.kind != MeshKind.PLANE) drawObject(it, vp, true, it.boneId?.let { b -> skins[b] }) }
         }
 
@@ -331,7 +332,7 @@ class SceneRenderer(private val scene: Scene3D) : GLSurfaceView.Renderer {
             GLES20.glDisable(GLES20.GL_BLEND)
         }
     
-        if (rig != null && scene.rigVisible) drawBones(vp, rig.poseWorld)
+        if (rig != null && scene.rigVisible && !offscreen) drawBones(vp, rig.poseWorld)
     }
 
     private fun drawBones(vp: FloatArray, world: Map<String, FloatArray>) {

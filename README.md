@@ -1,56 +1,50 @@
-# Fati-X Paint (Phase 4 – 3D Rigging & Character Animation)
+# Fati-X Paint 1.0.0
 
-Android drawing studio by Fatih. Package `com.fatih.fatixpaint`, minSdk 26, Kotlin + Jetpack Compose, MVVM, Room, DataStore.
-App icon: `branding/fatix_icon_original.png` (adaptive launcher icon generated from it).
+Digital drawing, 2D frame-by-frame animation, 3D modelling, 3D character animation and hybrid 2D+3D production for Android — by Fatih.
+Package `com.fatih.fatixpaint` · Android 8.0+ (API 26) · Kotlin · Jetpack Compose · MVVM · Room · DataStore · OpenGL ES 2.0.
 
-## Implemented in Phase 1
-- Dashboard: new drawing (size presets / custom, white or transparent), recent projects with thumbnail, type, resolution, date, status; rename, duplicate, delete, import/export `.fatixpaint`, dark/light mode, recovery of project files missing from the database.
-- Drawing: Pencil, Pen, Brush, Airbrush, Marker, Eraser, Fill bucket, Color picker; size, opacity, hardness, stabilization, stylus pressure; HSV + HEX color, recent colors; two-finger pan/zoom; undo/redo (stroke level, memory-limited).
-- Layers: add, delete, rename, duplicate, reorder, merge down, hide, lock, opacity.
-- Project format `.fatixpaint` (ZIP: manifest.json v1 + one PNG per layer + thumbnail), atomic writes, autosave (2.5 s after edits, and when the app goes to background), PNG export.
-- GitHub Actions: `.github/workflows/android.yml`.
+> Honest status: the code is built and tested through GitHub Actions only. Phases 1–5 were run on a real phone by the author; Phase 6 (this release) adds the polish features listed below and should be verified on your device. See *Known limitations*.
 
-## Added in Phase 2
-- New 2D Animation project (canvas presets up to 1280×720, FPS presets 12/15/24/30/60, project format v2 with per-frame cels).
-- Frame timeline: add, duplicate, delete, reorder, select, hold (1–24 ticks), timeline zoom; layers act as animation tracks shared by all frames.
-- Onion skin: previous (red) / next (green) frames, 0–3 each, adjustable opacity.
-- Playback with loop and live FPS; autosave of all frames.
-- Export: MP4 (H.264 via MediaCodec) and animated GIF, with resolution/quality choice, progress and cancel.
-
-### Phase 2 limits
-No audio track, camera track, keyframe markers, frame interpolation or exposure-sheet view yet; per-frame undo only (history is cleared when you switch frames); layer duplicate/merge are disabled in animation projects; GIF timing is rounded to 1/100 s; timeline cells show numbers, not thumbnails; no transparent MP4; interrupted-export recovery is not implemented (an interrupted export just leaves no file).
-
-## Added in Phase 3
-- New 3D project (OpenGL ES 2.0 via GLSurfaceView): perspective/orthographic camera, Front/Right/Top presets, orbit (1 finger), pan + zoom (2 fingers), 3D grid with coloured axes.
-- Primitives: Cube, Sphere, Cylinder, Cone, Plane, Torus. Tap to select (ray picking), selection outline.
-- Transform: Move / Rotate / Scale by dragging in the viewport plus numeric sliders for position, rotation, scale. Duplicate, rename, hide, delete.
-- Materials: base colour, roughness, metallic, emission, opacity (sorted transparency), base-colour texture from any image (stored inside the project).
-- Lighting: directional light (yaw, height, power) + ambient.
-- Save/load/autosave in `.fatixpaint` format v3 (scene JSON + textures); import/export/duplicate work like other projects.
-
-### Phase 3 limits
-No mesh editing (vertex/edge/face selection), extrusion, imported models, shadows or PBR environment lighting; one texture per material (base colour only); no undo in 3D yet; no thumbnails for 3D projects; move/rotate/scale use viewport drags instead of on-screen gizmo handles.
-
-## Added in Phase 4
-- Skeleton: bone hierarchy (add child/root bone, rename, delete subtree), bones drawn over the viewport (tap to select).
-- Rigging: rigid skinning – bind any scene object to a bone; objects follow the bone's animated transform (position, rotation, scale).
-- Pose editing: per-bone sliders, drag-to-rotate, and IK (drag a limb end; 2-bone numeric Jacobian solver).
-- Keyframe animation: multiple clips per scene (length, FPS, loop), timeline with key markers, Key / Key all / delete key, auto-key while editing in Animate mode, linear interpolation with loop wrap, playback (Play/Pause).
-- "Add humanoid character": 20 bones, 17 skinned body parts and 11 real keyframed clips: Stand, Walk, Run, Jump, Turn, Hand wave, Head look, Blink, Talk, Smile, Surprise (eyes, blinking and mouth are bones, so facial animation uses the same system).
-- Rigs, clips and keyframes are saved in the .fatixpaint 3D scene.
-
-### Phase 4 limits
-Skinning is rigid (each object follows one bone) – there are no per-vertex weights or smooth deformation, and no mesh weight painting. Interpolation is linear on Euler angles (no curves/easing, possible odd paths for large rotations). IK has no joint limits and works on a 2-bone chain. No undo, no clip blending/retargeting, no root-motion travel (Walk/Run play in place), no export of 3D animation to video yet (planned with the hybrid phase).
-
-## Not implemented yet (honest list)
-3D (3–4), hybrid (5), MP4/GIF export, blend modes, masks, clipping, alpha lock, text/vector/group layers, shapes/curves/selection/transform/gradient/smudge/blur/watercolor/oil/crayon tools, symmetry, grid, canvas rotation, tilt sensitivity, templates, tutorials. Layer add/delete/reorder are not undoable. **This code has not been compiled or run on a device yet** – the first GitHub Actions run is the first real build; fix any compile errors it reports before continuing.
+## Install
+1. Open the repository's **Actions** tab → latest successful run → download the `FatiXPaint-debug-apk` artifact (or `FatiXPaint-release-apk` when signing secrets are configured).
+2. Unzip, copy the `.apk` to the phone, allow "install unknown apps", install.
 
 ## Build
-Push to GitHub; the workflow installs JDK 17, Android SDK 34 and Gradle 8.9 (AGP 8.5.2, Kotlin 1.9.24, Compose compiler 1.5.14, KSP 1.9.24-1.0.20), compiles, runs unit tests and builds the debug APK (artifact `FatiXPaint-debug-apk`).
-Locally: `gradle :app:assembleDebug` (or run `gradle wrapper --gradle-version 8.9` once to create `gradlew`).
+Pushing to `main`/`master` runs `.github/workflows/android.yml`: JDK 17 → Android SDK 34 → Gradle 8.9 → validate → compile Kotlin → unit tests → lint (non-blocking report) → debug APK → signed release APK (only if secrets exist) → artifacts; failure logs are uploaded.
+Pinned versions: AGP 8.5.2, Kotlin 1.9.24, Compose compiler 1.5.14, KSP 1.9.24-1.0.20, Compose BOM 2024.06.00, Room 2.6.1.
+Local build: `gradle :app:assembleDebug` (or run `gradle wrapper --gradle-version 8.9` once to create `gradlew`).
+Release signing secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (never stored in code).
 
-Release signing: add repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`; the release APK is then built and uploaded as `FatiXPaint-release-apk`.
+## Features
+**Drawing** – Pencil, Pen, Brush, Airbrush, Marker, Eraser, Fill, Colour picker; size/opacity/hardness/stabilisation; stylus pressure; stylus eraser end or barrel button = temporary eraser; HSV/HEX colour + recent colours; pan/zoom; undo/redo; layers (add, delete, rename, duplicate, reorder, merge, hide, lock, opacity); PNG export.
+**2D animation** – frame timeline (add, duplicate, delete, reorder, hold, zoom), onion skin (previous red / next green), FPS 12–60, loop playback, tracks (layers) shared by all frames, MP4 / GIF / PNG-sequence export with resolution and quality, progress and cancel, import image sequences as frames.
+**3D** – OpenGL viewport, perspective/orthographic camera and view presets, primitives (cube, sphere, cylinder, cone, plane, torus), picking, move/rotate/scale, materials (colour, roughness, metallic, emission, opacity, texture image), directional + ambient light.
+**3D character animation** – bones and hierarchy, rigid skinning (objects bound to bones), pose editing, numeric IK (2 bones), keyframed clips with timeline/loop/FPS, playback, auto-key; one-tap humanoid with 20 bones and 11 clips (Stand, Walk, Run, Jump, Turn, Hand wave, Head look, Blink, Talk, Smile, Surprise; eyes and mouth are bones).
+**Hybrid** – 2D animation project with an embedded 3D scene; "Bake 3D → frames" renders the scene off-screen (transparent) once per 2D frame into the "3D render" track using the shared timeline; draw characters/effects above it; optional turntable camera.
+**Projects & safety** – native `.fatixpaint` (versioned ZIP), atomic writes, autosave (2/5/15 s or off) plus save on exit/background (only when something changed), recovery of project files missing from the database, crash report offered at next launch, low-memory handling (undo history dropped under memory pressure), interrupted-export notice, backup of all projects to one zip and restore (always adds new projects, never overwrites), import/export of single projects, storage usage.
+**Device awareness** – memory tier (Low/Standard/High) limits canvas size and undo depth; MP4 resolutions (up to 4K) are offered only if the phone's H.264 encoder supports them.
+**Help** – in-app help & tips (ⓘ on the dashboard).
 
 ## Architecture
-`core` (model, brush-independent pixel ops) · `data` (Room, repository, `.fatixpaint` format, DataStore) · `ui` (Compose screens, `EditorViewModel` with brush engine, `DashboardViewModel`).
-Brush engine: stamp-based; strokes are drawn into a separate stroke bitmap and composited at the chosen opacity on release (no overlap build-up); eraser works directly on the layer.
+```
+core/   model & pure logic: Model (layers), Anim (frames/hybrid math), Scene3D (+Cam3D), MeshFactory, Rig (+CharacterFactory), PixelOps, Platform (crash/memory/export guard/device tiers)
+data/   Room (ProjectEntity/Dao), ProjectRepository, ProjectFormat (.fatixpaint v1–v4), DataStore settings, AnimExport (GIF + MP4 encoders)
+ui/     Compose screens; EditorViewModel (brush engine, layers, animation, hybrid bake), Scene3DViewModel (3D, rig, clips), DashboardViewModel,
+        SceneRenderer (GLES20) + OffscreenGl (EGL pbuffer render for bake)
+```
+`.fatixpaint` format: `manifest.json` (+ version) and PNG entries — v1 drawing layers, v2 animation cels per frame, v3 3D scene, v4 hybrid (animation + scene). Newer versions than the app understands are refused, never silently dropped.
+
+## Testing
+`gradle :app:testDebugUnitTest` – flood fill, hex colours, mesh validity, hybrid time mapping, device tiers. Rendering, encoders and gestures need a device; test them manually after each build.
+
+## Known limitations
+- Drawing: no blend modes, masks, clipping, alpha lock, shapes, selection/transform, smudge/blur/watercolor/oil/crayon, symmetry, text/vector/group layers, canvas rotation, tilt sensitivity; layer add/delete/reorder is not undoable.
+- Animation: no audio/camera track, keyframe markers, interpolation; undo is per frame; duplicate/merge layer disabled in animation projects; GIF delays are rounded to 1/100 s.
+- 3D: no mesh editing, extrusion, model import, shadows, PBR environment; one base-colour texture per material; no 3D undo.
+- Rig: rigid skinning only (no vertex weights), linear Euler interpolation, no IK limits, no clip blending, no root motion.
+- Hybrid: baked (not live) 3D layer, static/turntable camera only, ~1M-pixel / 240-frame limits.
+- Performance: projects are loaded fully into memory (no lazy loading); interrupted exports are reported but not resumable; no release minification.
+- Templates are canvas presets; there is no template gallery.
+
+## Roadmap ideas
+Blend modes and masks, selection/transform tools, audio track, camera keyframes, vertex-weight skinning, lazy frame loading, live 3D layer preview.

@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.opengl.Matrix
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -34,7 +36,9 @@ class SceneObject(
     val scale: FloatArray = floatArrayOf(1f, 1f, 1f),
     var visible: Boolean = true,
     val material: Material3D = Material3D(),
-    var boneId: String? = null
+    var boneId: String? = null,
+    /** Editable / imported / smooth-skinned geometry. When null the object is the built-in [kind] primitive. */
+    @Volatile var mesh: EditMesh? = null
 )
 
 class SceneLight(
@@ -58,6 +62,8 @@ class Scene3D {
     val light = SceneLight()
     val camera = SceneCamera()
     @Volatile var grid = true
+    @Volatile var shadows = true
+    @Volatile var shadowStrength = 0.35f
     val textures = ConcurrentHashMap<String, Bitmap>()
     val bones = CopyOnWriteArrayList<Bone>()
     val clips = CopyOnWriteArrayList<Clip>()
@@ -79,7 +85,10 @@ class Scene3D {
             o.material.texture?.let { m.put("texture", it) }
             oa.put(JSONObject().put("id", o.id).put("name", o.name).put("kind", o.kind.name)
                 .put("pos", arr(o.pos)).put("rot", arr(o.rot)).put("scale", arr(o.scale))
-                .put("visible", o.visible).put("material", m).also { j -> o.boneId?.let { j.put("bone", it) } })
+                .put("visible", o.visible).put("material", m).also { j ->
+                    o.boneId?.let { j.put("bone", it) }
+                    o.mesh?.let { j.put("mesh", meshToJson(it)) }
+                })
         }
         val ba = JSONArray()
         for (b in bones) {
@@ -99,7 +108,7 @@ class Scene3D {
         }
         val rigJ = JSONObject().put("bones", ba).put("clips", ca).put("frame", frame.toDouble()).put("useClip", useClip).put("showBones", rigVisible)
         activeClipId?.let { rigJ.put("activeClip", it) }
-        return JSONObject().put("objects", oa).put("grid", grid).put("rig", rigJ)
+        return JSONObject().put("objects", oa).put("grid", grid).put("shadows", shadows).put("shadowStrength", shadowStrength.toDouble()).put("rig", rigJ)
             .put("light", JSONObject().put("yaw", light.yaw.toDouble()).put("pitch", light.pitch.toDouble())
                 .put("intensity", light.intensity.toDouble()).put("ambient", light.ambient.toDouble()).put("color", light.color))
             .put("camera", JSONObject().put("yaw", camera.yaw.toDouble()).put("pitch", camera.pitch.toDouble())
@@ -107,6 +116,58 @@ class Scene3D {
     }
 
     companion object {
+        private fun b64(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
+        private fun unb64(s: String) = android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
+
+        private fun packFloats(a: FloatArray): String {
+            val bb = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            bb.asFloatBuffer().put(a)
+            return b64(bb.array())
+        }
+
+        private fun unpackFloats(s: String): FloatArray {
+            val bb = ByteBuffer.wrap(unb64(s)).order(ByteOrder.LITTLE_ENDIAN)
+            return FloatArray(bb.remaining() / 4).also { bb.asFloatBuffer().get(it) }
+        }
+
+        private fun packInts(a: IntArray): String {
+            val bb = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            bb.asIntBuffer().put(a)
+            return b64(bb.array())
+        }
+
+        private fun unpackInts(s: String): IntArray {
+            val bb = ByteBuffer.wrap(unb64(s)).order(ByteOrder.LITTLE_ENDIAN)
+            return IntArray(bb.remaining() / 4).also { bb.asIntBuffer().get(it) }
+        }
+
+        fun meshToJson(m: EditMesh): JSONObject {
+            val g = m.geo
+            val j = JSONObject().put("pos", packFloats(g.pos)).put("tri", packInts(g.tri)).put("smooth", m.smooth)
+            m.skin?.let { sk ->
+                if (sk.w.size == g.pos.size / 3 * 4) {
+                    j.put("skin", JSONObject().put("bones", JSONArray(sk.bones)).put("idx", b64(sk.idx)).put("w", packFloats(sk.w)))
+                }
+            }
+            return j
+        }
+
+        fun meshFromJson(j: JSONObject): EditMesh {
+            val pos = unpackFloats(j.getString("pos"))
+            val tri = unpackInts(j.getString("tri"))
+            val n = pos.size / 3
+            require(pos.size % 3 == 0 && tri.size % 3 == 0 && tri.all { it in 0 until n }) { "A mesh in this project is corrupt" }
+            val m = EditMesh(MeshGeo(pos, tri), j.optBoolean("smooth", false))
+            j.optJSONObject("skin")?.let { sj ->
+                val ba = sj.getJSONArray("bones")
+                val bones = List(ba.length()) { ba.getString(it) }
+                val idx = unb64(sj.getString("idx"))
+                val w = unpackFloats(sj.getString("w"))
+                if (w.size == n * 4 && idx.size == n * 4) m.skin = SkinData(bones, idx, w)
+            }
+            return m
+        }
+
         private fun readArr(j: JSONArray?, into: FloatArray) {
             if (j == null) return
             for (i in 0 until minOf(3, j.length())) into[i] = j.optDouble(i, into[i].toDouble()).toFloat()
@@ -121,6 +182,8 @@ class Scene3D {
         fun fromJson(j: JSONObject, textures: Map<String, Bitmap>): Scene3D {
             val s = Scene3D()
             s.grid = j.optBoolean("grid", true)
+            s.shadows = j.optBoolean("shadows", true)
+            s.shadowStrength = j.optDouble("shadowStrength", 0.35).toFloat().coerceIn(0.05f, 0.9f)
             val oa = j.getJSONArray("objects")
             for (i in 0 until oa.length()) {
                 val oj = oa.getJSONObject(i)
@@ -140,6 +203,7 @@ class Scene3D {
                 readArr(oj.optJSONArray("rot"), o.rot)
                 readArr(oj.optJSONArray("scale"), o.scale)
                 o.boneId = oj.optString("bone", "").ifEmpty { null }
+                oj.optJSONObject("mesh")?.let { o.mesh = meshFromJson(it) }
                 s.objects.add(o)
             }
             j.optJSONObject("light")?.let { l ->
@@ -269,7 +333,12 @@ object Cam3D {
         val ld = FloatArray(4)
         Matrix.multiplyMV(lo, 0, inv, 0, floatArrayOf(ro[0], ro[1], ro[2], 1f), 0)
         Matrix.multiplyMV(ld, 0, inv, 0, floatArrayOf(rd[0], rd[1], rd[2], 0f), 0)
-        val half = floatArrayOf(0.5f, if (o.kind == MeshKind.PLANE) 0.05f else 0.5f, 0.5f)
+        val mb = o.mesh?.bounds()
+        val half = if (mb != null) floatArrayOf((mb[3] - mb[0]) / 2f + 0.01f, (mb[4] - mb[1]) / 2f + 0.01f, (mb[5] - mb[2]) / 2f + 0.01f)
+        else floatArrayOf(0.5f, if (o.kind == MeshKind.PLANE) 0.05f else 0.5f, 0.5f)
+        if (mb != null) {
+            lo[0] -= (mb[3] + mb[0]) / 2f; lo[1] -= (mb[4] + mb[1]) / 2f; lo[2] -= (mb[5] + mb[2]) / 2f
+        }
         var tmin = -1e9f
         var tmax = 1e9f
         for (i in 0..2) {

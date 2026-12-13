@@ -1,4 +1,4 @@
-# Fati-X Paint 1.0.0
+# Fati-X Paint 1.1.0
 
 Digital drawing, 2D frame-by-frame animation, 3D modelling, 3D character animation and hybrid 2D+3D production for Android — by Fatih.
 Package `com.fatih.fatixpaint` · Android 8.0+ (API 26) · Kotlin · Jetpack Compose · MVVM · Room · DataStore · OpenGL ES 2.0.
@@ -20,6 +20,7 @@ Release signing secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `K
 **2D animation** – frame timeline (add, duplicate, delete, reorder, hold, zoom), onion skin (previous red / next green), FPS 12–60, loop playback, tracks (layers) shared by all frames, MP4 / GIF / PNG-sequence export with resolution and quality, progress and cancel, import image sequences as frames.
 **3D** – OpenGL viewport, perspective/orthographic camera and view presets, primitives (cube, sphere, cylinder, cone, plane, torus), picking, move/rotate/scale, materials (colour, roughness, metallic, emission, opacity, texture image), directional + ambient light.
 **3D character animation** – bones and hierarchy, rigid skinning (objects bound to bones), pose editing, numeric IK (2 bones), keyframed clips with timeline/loop/FPS, playback, auto-key; one-tap humanoid with 20 bones and 11 clips (Stand, Walk, Run, Jump, Turn, Hand wave, Head look, Blink, Talk, Smile, Surprise; eyes and mouth are bones).
+**3D modelling (1.1)** – Edit mesh: any object can be converted to an editable triangle mesh; vertex / edge / face selection (tap, multi-select), move selection by dragging, extrude faces, delete faces, subdivide, scale selection, smooth/flat shading, undo (10 steps). OBJ import (geometry only, fitted to a unit box, up to 21,000 triangles). Ground shadows (planar projected, stencil-blended, strength adjustable; also baked into hybrid frames). Smooth skinning: Auto-skin computes per-vertex weights (4 bones per vertex, inverse-distance to bone segments) for a chosen bone subtree; meshes bend smoothly with the rig (CPU skinning each frame).
 **Hybrid** – 2D animation project with an embedded 3D scene; "Bake 3D → frames" renders the scene off-screen (transparent) once per 2D frame into the "3D render" track using the shared timeline; draw characters/effects above it; optional turntable camera.
 **Projects & safety** – native `.fatixpaint` (versioned ZIP), atomic writes, autosave (2/5/15 s or off) plus save on exit/background (only when something changed), recovery of project files missing from the database, crash report offered at next launch, low-memory handling (undo history dropped under memory pressure), interrupted-export notice, backup of all projects to one zip and restore (always adds new projects, never overwrites), import/export of single projects, storage usage.
 **Device awareness** – memory tier (Low/Standard/High) limits canvas size and undo depth; MP4 resolutions (up to 4K) are offered only if the phone's H.264 encoder supports them.
@@ -35,13 +36,13 @@ ui/     Compose screens; EditorViewModel (brush engine, layers, animation, hybri
 `.fatixpaint` format: `manifest.json` (+ version) and PNG entries — v1 drawing layers, v2 animation cels per frame, v3 3D scene, v4 hybrid (animation + scene). Newer versions than the app understands are refused, never silently dropped.
 
 ## Testing
-`gradle :app:testDebugUnitTest` – flood fill, hex colours, mesh validity, hybrid time mapping, device tiers. Rendering, encoders and gestures need a device; test them manually after each build.
+`gradle :app:testDebugUnitTest` – flood fill, hex colours, primitive/mesh validity, mesh editing (weld, subdivide, extrude, delete, OBJ parse), auto skin weights, hybrid time mapping, device tiers. Rendering, encoders and gestures need a device; test them manually after each build.
 
 ## Known limitations
 - Drawing: no blend modes, masks, clipping, alpha lock, shapes, selection/transform, smudge/blur/watercolor/oil/crayon, symmetry, text/vector/group layers, canvas rotation, tilt sensitivity; layer add/delete/reorder is not undoable.
 - Animation: no audio/camera track, keyframe markers, interpolation; undo is per frame; duplicate/merge layer disabled in animation projects; GIF delays are rounded to 1/100 s.
-- 3D: no mesh editing, extrusion, model import, shadows, PBR environment; one base-colour texture per material; no 3D undo.
-- Rig: rigid skinning only (no vertex weights), linear Euler interpolation, no IK limits, no clip blending, no root motion.
+- 3D: OBJ only (no glTF/FBX, no materials/UV import), no edge loops/bevel/inset/knife, mesh undo only inside Edit mesh, shadows only on the ground plane (y = 0) with hard edges, no PBR environment; one base-colour texture per material (box-projected UVs on edited meshes); 21,000-triangle mesh limit; no 3D undo outside Edit mesh.
+- Rig: automatic distance-based weights only (no weight painting, no volume-preserving/dual-quaternion skinning, so joints can pinch); topology edits clear a mesh's weights; linear Euler interpolation, no IK limits, no clip blending, no root motion.
 - Hybrid: baked (not live) 3D layer, static/turntable camera only, ~1M-pixel / 240-frame limits.
 - Performance: projects are loaded fully into memory (no lazy loading); interrupted exports are reported but not resumable; no release minification.
 - Templates are canvas presets; there is no template gallery.

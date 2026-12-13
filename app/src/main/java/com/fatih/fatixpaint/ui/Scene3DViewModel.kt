@@ -21,6 +21,10 @@ import com.fatih.fatixpaint.core.CharacterFactory
 import com.fatih.fatixpaint.core.Clip
 import com.fatih.fatixpaint.core.Rig
 import com.fatih.fatixpaint.core.Cam3D
+import com.fatih.fatixpaint.core.EditMesh
+import com.fatih.fatixpaint.core.SkinSegment
+import com.fatih.fatixpaint.core.Skinning
+import android.provider.OpenableColumns
 import com.fatih.fatixpaint.core.MeshKind
 import com.fatih.fatixpaint.core.Scene3D
 import com.fatih.fatixpaint.core.SceneObject
@@ -39,7 +43,9 @@ import kotlin.math.sqrt
 
 enum class TransformMode(val label: String) { ORBIT("Orbit"), MOVE("Move"), ROTATE("Rotate"), SCALE("Scale"), IK("IK") }
 
-enum class Workspace { MODEL, RIG }
+enum class Workspace { MODEL, RIG, MESH }
+
+enum class MeshSel { VERTEX, EDGE, FACE }
 
 class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as FatiXApp).repository
@@ -273,6 +279,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dragTransform(dx: Float, dy: Float, viewH: Float) {
         if (workspace == Workspace.RIG) { rigDrag(dx, dy, viewH); return }
+        if (workspace == Workspace.MESH) { meshDrag(dx, dy, viewH); return }
         val o = selected() ?: return
         val c = scene?.camera ?: return
         when (mode) {
@@ -331,11 +338,11 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun selectedBone(): Bone? = scene?.bones?.firstOrNull { it.id == selectedBoneId }
     val animateMode: Boolean get() = scene?.useClip == true
 
-    fun switchWorkspace(w: Workspace) {
+    fun setWorkspace(w: Workspace) {
         stopPlay()
         workspace = w
         mode = TransformMode.ORBIT
-        if (w == Workspace.MODEL) scene?.useClip = false
+        if (w != Workspace.RIG) scene?.useClip = false
         revision++
     }
 
@@ -600,7 +607,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         frameTick++
     }
 
-    fun endDrag() { ikTarget = null }
+    fun endDrag() { ikTarget = null; meshDragUndo = false }
 
     fun pickBone(px: Float, py: Float, vw: Float, vh: Float) {
         val s = scene ?: return
@@ -658,5 +665,347 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun stopPlay() {
         playJob?.cancel()
         playing = false
+    }
+
+    // ================= Phase 7: mesh editing, OBJ import, smooth skinning =================
+
+    var meshSelMode by mutableStateOf(MeshSel.VERTEX); private set
+    var meshAdditive by mutableStateOf(false)
+    var extrudeAmount by mutableFloatStateOf(0.2f)
+    var editView by mutableStateOf<MeshEditView?>(null); private set
+    var canMeshUndo by mutableStateOf(false); private set
+    private var meshObjId: String? = null
+    private val selV = HashSet<Int>()
+    private val selE = HashSet<Long>()
+    private val selF = HashSet<Int>()
+    private val meshUndo = ArrayDeque<EditMesh>()
+    private var meshDragUndo = false
+
+    fun editedObject(): SceneObject? = scene?.objects?.firstOrNull { it.id == meshObjId }
+    fun editedMesh(): EditMesh? = editedObject()?.mesh
+    fun selectionCount(): Int = when (meshSelMode) { MeshSel.VERTEX -> selV.size; MeshSel.EDGE -> selE.size; MeshSel.FACE -> selF.size }
+    fun hasMeshSelection(): Boolean = selectionCount() > 0
+
+    private fun publishView() {
+        val id = meshObjId
+        editView = if (id == null) null else MeshEditView(id, meshSelMode.ordinal, selV.toSet(), selE.toSet(), selF.toSet())
+        revision++
+    }
+
+    private fun clearSel() { selV.clear(); selE.clear(); selF.clear() }
+
+    fun enterMesh() {
+        val o = selected() ?: run { message = "Select an object first"; return }
+        if (o.mesh == null) o.mesh = EditMesh.fromPrimitive(o.kind)
+        meshObjId = o.id
+        clearSel()
+        meshUndo.clear()
+        canMeshUndo = false
+        setWorkspace(Workspace.MESH)
+        publishView()
+        if (o.mesh?.skin != null) message = "This mesh is skinned: vertex moves keep weights, topology edits clear them."
+    }
+
+    fun exitMesh() {
+        meshObjId = null
+        editView = null
+        clearSel()
+        setWorkspace(Workspace.MODEL)
+    }
+
+    fun setMeshSelMode(m: MeshSel) {
+        meshSelMode = m
+        clearSel()
+        publishView()
+    }
+
+    private fun pushMeshUndo() {
+        val m = editedMesh() ?: return
+        meshUndo.addLast(m.copy())
+        while (meshUndo.size > 10) meshUndo.removeFirst()
+        canMeshUndo = true
+    }
+
+    fun meshUndoStep() {
+        val m = editedMesh() ?: return
+        val c = meshUndo.removeLastOrNull() ?: return
+        m.restoreFrom(c)
+        canMeshUndo = meshUndo.isNotEmpty()
+        clearSel()
+        changed()
+        publishView()
+    }
+
+    private fun affectedVerts(): Set<Int> {
+        val m = editedMesh() ?: return emptySet()
+        return when (meshSelMode) {
+            MeshSel.VERTEX -> selV
+            MeshSel.EDGE -> selE.flatMap { listOf(EditMesh.edgeA(it), EditMesh.edgeB(it)) }.toSet()
+            MeshSel.FACE -> selF.filter { it * 3 + 2 < m.tri.size }.flatMap { listOf(m.tri[it * 3], m.tri[it * 3 + 1], m.tri[it * 3 + 2]) }.toSet()
+        }
+    }
+
+    fun selectAllMesh() {
+        val m = editedMesh() ?: return
+        clearSel()
+        when (meshSelMode) {
+            MeshSel.VERTEX -> for (v in 0 until m.vertexCount) selV.add(v)
+            MeshSel.EDGE -> m.edges().forEach { selE.add(it) }
+            MeshSel.FACE -> for (f in 0 until m.triCount) selF.add(f)
+        }
+        publishView()
+    }
+
+    fun clearMeshSelection() { clearSel(); publishView() }
+
+    private fun meshChanged() {
+        changed()
+        publishView()
+    }
+
+    fun meshExtrude() {
+        val m = editedMesh() ?: return
+        if (meshSelMode != MeshSel.FACE || selF.isEmpty()) { message = "Switch to Face mode and select faces first"; return }
+        pushMeshUndo()
+        try {
+            val keep = m.extrude(selF, extrudeAmount)
+            selF.clear(); selF.addAll(keep)
+            meshChanged()
+        } catch (e: IllegalStateException) {
+            meshUndo.removeLastOrNull()
+            canMeshUndo = meshUndo.isNotEmpty()
+            message = e.message
+        }
+    }
+
+    fun meshDeleteFaces() {
+        val m = editedMesh() ?: return
+        if (meshSelMode != MeshSel.FACE || selF.isEmpty()) { message = "Switch to Face mode and select faces first"; return }
+        pushMeshUndo()
+        m.deleteFaces(selF)
+        clearSel()
+        if (m.triCount == 0) { message = "Mesh is empty now (undo to restore)" }
+        meshChanged()
+    }
+
+    fun meshSubdivide() {
+        val m = editedMesh() ?: return
+        pushMeshUndo()
+        try {
+            m.subdivide()
+            clearSel()
+            meshChanged()
+        } catch (e: IllegalStateException) {
+            meshUndo.removeLastOrNull()
+            canMeshUndo = meshUndo.isNotEmpty()
+            message = e.message
+        }
+    }
+
+    fun meshScale(f: Float) {
+        val m = editedMesh() ?: return
+        val v = affectedVerts()
+        if (v.isEmpty()) { message = "Select something first"; return }
+        pushMeshUndo()
+        m.scaleVertices(v, f)
+        meshChanged()
+    }
+
+    fun toggleSmooth() {
+        val m = editedMesh() ?: return
+        m.smooth = !m.smooth
+        m.version++
+        meshChanged()
+    }
+
+    private fun meshDrag(dx: Float, dy: Float, viewH: Float) {
+        val s = scene ?: return
+        val o = editedObject() ?: return
+        val m = o.mesh ?: return
+        if (mode != TransformMode.MOVE) return
+        val verts = affectedVerts()
+        if (verts.isEmpty()) return
+        if (!meshDragUndo) { pushMeshUndo(); meshDragUndo = true }
+        val (r, u) = camVectors().let { it[0] to it[1] }
+        val k = s.camera.dist * 0.828f / viewH
+        val wd = floatArrayOf(0f, 0f, 0f, 0f)
+        for (i in 0..2) wd[i] = r[i] * dx * k - u[i] * dy * k
+        val model = Cam3D.modelMatrix(o)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, model, 0)) return
+        val ld = FloatArray(4)
+        Matrix.multiplyMV(ld, 0, inv, 0, wd, 0)
+        m.moveVertices(verts, floatArrayOf(ld[0], ld[1], ld[2]))
+        changed()
+    }
+
+    private fun toggle(set: MutableSet<Int>, v: Int) { if (!set.remove(v)) set.add(v) }
+
+    fun pickMesh(px: Float, py: Float, vw: Float, vh: Float) {
+        val s = scene ?: return
+        val o = editedObject() ?: return
+        val m = o.mesh ?: return
+        val geo = m.geo
+        val p = geo.pos
+        val model = Cam3D.modelMatrix(o)
+        val vp = Cam3D.viewProj(s.camera, vw / vh)
+        val mvp = FloatArray(16)
+        Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
+        val tmp = FloatArray(4)
+        fun project(v: Int): FloatArray? {
+            Matrix.multiplyMV(tmp, 0, mvp, 0, floatArrayOf(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], 1f), 0)
+            if (tmp[3] <= 1e-4f) return null
+            return floatArrayOf((tmp[0] / tmp[3] * 0.5f + 0.5f) * vw, (1f - (tmp[1] / tmp[3] * 0.5f + 0.5f)) * vh)
+        }
+        if (!meshAdditive) clearSel()
+        when (meshSelMode) {
+            MeshSel.VERTEX -> {
+                var best = -1
+                var bd = 40f * 40f
+                for (v in 0 until p.size / 3) {
+                    val q = project(v) ?: continue
+                    val d = (q[0] - px) * (q[0] - px) + (q[1] - py) * (q[1] - py)
+                    if (d < bd) { bd = d; best = v }
+                }
+                if (best >= 0) toggle(selV, best)
+            }
+            MeshSel.EDGE -> {
+                var best = -1L
+                var bd = 30f * 30f
+                for (key in m.edges()) {
+                    val a = project(EditMesh.edgeA(key)) ?: continue
+                    val b = project(EditMesh.edgeB(key)) ?: continue
+                    val abx = b[0] - a[0]; val aby = b[1] - a[1]
+                    val l2 = abx * abx + aby * aby
+                    val t = if (l2 < 1e-6f) 0f else (((px - a[0]) * abx + (py - a[1]) * aby) / l2).coerceIn(0f, 1f)
+                    val cx = a[0] + abx * t - px; val cy = a[1] + aby * t - py
+                    val d = cx * cx + cy * cy
+                    if (d < bd) { bd = d; best = key }
+                }
+                if (best >= 0L && !selE.remove(best)) selE.add(best)
+            }
+            MeshSel.FACE -> {
+                val (ro, rd) = Cam3D.ray(vp, px / vw * 2f - 1f, 1f - py / vh * 2f)
+                val inv = FloatArray(16)
+                if (Matrix.invertM(inv, 0, model, 0)) {
+                    val lo = FloatArray(4); val ldv = FloatArray(4)
+                    Matrix.multiplyMV(lo, 0, inv, 0, floatArrayOf(ro[0], ro[1], ro[2], 1f), 0)
+                    Matrix.multiplyMV(ldv, 0, inv, 0, floatArrayOf(rd[0], rd[1], rd[2], 0f), 0)
+                    var best = -1
+                    var bt = Float.MAX_VALUE
+                    val t = geo.tri
+                    for (f in 0 until t.size / 3) {
+                        val a = t[f * 3] * 3; val b = t[f * 3 + 1] * 3; val c = t[f * 3 + 2] * 3
+                        val e1x = p[b] - p[a]; val e1y = p[b + 1] - p[a + 1]; val e1z = p[b + 2] - p[a + 2]
+                        val e2x = p[c] - p[a]; val e2y = p[c + 1] - p[a + 1]; val e2z = p[c + 2] - p[a + 2]
+                        val hx = ldv[1] * e2z - ldv[2] * e2y; val hy = ldv[2] * e2x - ldv[0] * e2z; val hz = ldv[0] * e2y - ldv[1] * e2x
+                        val det = e1x * hx + e1y * hy + e1z * hz
+                        if (kotlin.math.abs(det) < 1e-10f) continue
+                        val inD = 1f / det
+                        val sx = lo[0] - p[a]; val sy = lo[1] - p[a + 1]; val sz = lo[2] - p[a + 2]
+                        val u = (sx * hx + sy * hy + sz * hz) * inD
+                        if (u < 0f || u > 1f) continue
+                        val qx = sy * e1z - sz * e1y; val qy = sz * e1x - sx * e1z; val qz = sx * e1y - sy * e1x
+                        val v = (ldv[0] * qx + ldv[1] * qy + ldv[2] * qz) * inD
+                        if (v < 0f || u + v > 1f) continue
+                        val tt = (e2x * qx + e2y * qy + e2z * qz) * inD
+                        if (tt > 1e-5f && tt < bt) { bt = tt; best = f }
+                    }
+                    if (best >= 0) toggle(selF, best)
+                }
+            }
+        }
+        publishView()
+    }
+
+    // ----- OBJ import -----
+
+    fun importObj(uri: Uri) {
+        val s = scene ?: return
+        if (s.objects.size >= maxObjects) { message = "Object limit reached ($maxObjects)"; return }
+        viewModelScope.launch {
+            try {
+                val cr = getApplication<Application>().contentResolver
+                val (mesh, name) = withContext(Dispatchers.IO) {
+                    val text = cr.openInputStream(uri).use { ins ->
+                        requireNotNull(ins) { "Cannot open the file" }
+                        ins.bufferedReader().readText()
+                    }
+                    var nm = "Imported mesh"
+                    cr.query(uri, null, null, null, null)?.use { c ->
+                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && c.moveToFirst()) nm = c.getString(i).substringBeforeLast('.')
+                    }
+                    Pair(EditMesh.parseObj(text), nm)
+                }
+                val o = SceneObject(name = name, kind = MeshKind.CUBE, pos = floatArrayOf(s.camera.target[0], 0.5f, s.camera.target[2]))
+                o.mesh = mesh
+                s.objects.add(o)
+                selectedId = o.id
+                changed()
+                message = "Imported ${mesh.triCount} triangles (OBJ geometry only: materials/UVs ignored)"
+            } catch (t: Throwable) {
+                error = "OBJ import failed: ${t.message}"
+            }
+        }
+    }
+
+    // ----- smooth skinning -----
+
+    fun autoSkin() {
+        val s = scene ?: return
+        val o = selected() ?: run { message = "Select an object first (Model tab)"; return }
+        val root = selectedBone() ?: run { message = "Select the root bone of the area to skin (e.g. hips for a whole body)"; return }
+        if (animateMode) { message = "Switch to Setup before skinning"; return }
+        val rig = Rig.compute(s)
+        val byId = s.bones.associateBy { it.id }
+        val sub = ArrayList<Bone>()
+        for (b in s.bones) {
+            var cur: Bone? = b
+            var guard = 0
+            while (cur != null && guard++ < 100) {
+                if (cur.id == root.id) { sub.add(b); break }
+                cur = cur.parentId?.let { byId[it] }
+            }
+        }
+        if (sub.isEmpty() || sub.size > 127) { message = "Choose a bone with 1–127 bones below it"; return }
+        val mesh = o.mesh ?: EditMesh.fromPrimitive(o.kind).also { o.mesh = it }
+        var guard = 0
+        while (mesh.triCount < 3000 && mesh.triCount * 4 <= EditMesh.MAX_TRIS && guard++ < 3) mesh.subdivide()
+        val model = Cam3D.modelMatrix(o)
+        val p = mesh.pos
+        val world = FloatArray(p.size)
+        for (v in 0 until p.size / 3) {
+            val x = p[v * 3]; val y = p[v * 3 + 1]; val z = p[v * 3 + 2]
+            world[v * 3] = model[0] * x + model[4] * y + model[8] * z + model[12]
+            world[v * 3 + 1] = model[1] * x + model[5] * y + model[9] * z + model[13]
+            world[v * 3 + 2] = model[2] * x + model[6] * y + model[10] * z + model[14]
+        }
+        val index = sub.withIndex().associate { it.value.id to it.index }
+        val segs = ArrayList<SkinSegment>()
+        for ((i, b) in sub.withIndex()) {
+            val w = rig.restWorld[b.id] ?: continue
+            val kids = sub.filter { it.parentId == b.id }
+            if (kids.isEmpty()) segs.add(SkinSegment(i, w[12], w[13], w[14], w[12], w[13], w[14]))
+            for (c in kids) {
+                val cw = rig.restWorld[c.id] ?: continue
+                segs.add(SkinSegment(i, w[12], w[13], w[14], cw[12], cw[13], cw[14]))
+            }
+        }
+        if (index.isEmpty()) return
+        mesh.skin = Skinning.autoWeights(world, sub.map { it.id }, segs)
+        mesh.version++
+        o.boneId = null
+        changed()
+        message = "Smooth skin created: ${sub.size} bones, ${mesh.triCount} triangles. Switch to Animate to see it bend."
+    }
+
+    fun clearSkin() {
+        val o = selected() ?: return
+        val m = o.mesh ?: return
+        if (m.skin == null) { message = "This object has no smooth skin"; return }
+        m.skin = null
+        m.version++
+        changed()
     }
 }

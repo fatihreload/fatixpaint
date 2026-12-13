@@ -159,6 +159,11 @@ private fun BonesSheet(vm: Scene3DViewModel, onDismiss: () -> Unit) {
                     OutlinedButton(onClick = { vm.bindSelectedObject() }) { Text("Bind object → bone") }
                     OutlinedButton(onClick = { vm.unbindSelectedObject() }) { Text("Unbind object") }
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.autoSkin() }) { Text("Auto-skin (smooth)") }
+                    OutlinedButton(onClick = { vm.clearSkin() }) { Text("Clear skin") }
+                }
+                Text("Auto-skin: select an object (Model tab) and the root bone of the area (e.g. hips); the mesh is subdivided and blended between the bone and its children.", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { vm.addCharacter() }, modifier = Modifier.padding(top = 4.dp)) { Text("Add humanoid character (rig + 11 clips)") }
             }
         }

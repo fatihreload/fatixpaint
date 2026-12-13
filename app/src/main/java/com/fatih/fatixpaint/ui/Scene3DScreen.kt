@@ -96,6 +96,9 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded:
     LaunchedEffect(vm.message) { vm.message?.let { snackbar.showSnackbar(it); vm.message = null } }
 
     var addMenu by remember { mutableStateOf(false) }
+    val objPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importObj(uri)
+    }
     var menu by remember { mutableStateOf(false) }
     var showObjects by remember { mutableStateOf(false) }
     var showInspector by remember { mutableStateOf(false) }
@@ -126,6 +129,7 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded:
                             MeshKind.values().forEach { k ->
                                 DropdownMenuItem(text = { Text(k.label) }, onClick = { addMenu = false; vm.addObject(k) })
                             }
+                            DropdownMenuItem(text = { Text("Import OBJ…") }, onClick = { addMenu = false; objPicker.launch(arrayOf("*/*")) })
                         }
                     }
                     TextButton(onClick = { confirmDelete = true }, enabled = vm.selectedId != null) { Text("Delete") }
@@ -144,12 +148,14 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded:
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { GlViewport(vm) }
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = vm.workspace == Workspace.MODEL, onClick = { vm.switchWorkspace(Workspace.MODEL) }, label = { Text("Model") })
-                    FilterChip(selected = vm.workspace == Workspace.RIG, onClick = { vm.switchWorkspace(Workspace.RIG) }, label = { Text("Rig & Animate") })
+                if (vm.workspace != Workspace.MESH) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = vm.workspace == Workspace.MODEL, onClick = { vm.setWorkspace(Workspace.MODEL) }, label = { Text("Model") })
+                    FilterChip(selected = vm.workspace == Workspace.RIG, onClick = { vm.setWorkspace(Workspace.RIG) }, label = { Text("Rig & Animate") })
                 }
                 if (vm.workspace == Workspace.RIG) {
                     RigPanel(vm)
+                } else if (vm.workspace == Workspace.MESH) {
+                    MeshPanel(vm)
                 } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(TransformMode.values().filter { it != TransformMode.IK }) { m ->
@@ -162,6 +168,7 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded:
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                     OutlinedButton(onClick = { showObjects = true }) { Text("Objects (${vm.scene?.objects?.size ?: 0})") }
                     OutlinedButton(onClick = { showInspector = true }, enabled = vm.selectedId != null) { Text("Object") }
+                    OutlinedButton(onClick = { vm.enterMesh() }, enabled = vm.selectedId != null) { Text("Edit mesh") }
                     OutlinedButton(onClick = { showScene = true }) { Text("Scene") }
                 }
                 }
@@ -203,7 +210,7 @@ private fun GlViewport(vm: Scene3DViewModel) {
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
                     setEGLContextClientVersion(2)
-                    setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                    setEGLConfigChooser(8, 8, 8, 8, 16, 8)
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     glView = this
@@ -212,6 +219,7 @@ private fun GlViewport(vm: Scene3DViewModel) {
             update = { v ->
                 renderer.selectedId = vm.selectedId
                 renderer.selectedBoneId = vm.selectedBoneId
+                renderer.editView = vm.editView
                 if (vm.revision >= 0) v.requestRender()
             },
             modifier = Modifier.fillMaxSize()
@@ -223,7 +231,9 @@ private fun GlViewport(vm: Scene3DViewModel) {
                     var multi = false
                     var moved = 0f
                     val rigWs = vm.workspace == Workspace.RIG
+                    val meshWs = vm.workspace == Workspace.MESH
                     val canTransform = if (rigWs) (vm.mode == TransformMode.ROTATE || vm.mode == TransformMode.IK) && vm.selectedBoneId != null
+                        else if (meshWs) vm.mode == TransformMode.MOVE && vm.hasMeshSelection()
                         else vm.mode != TransformMode.ORBIT && vm.selectedId != null
                     do {
                         val event = awaitPointerEvent()
@@ -248,14 +258,15 @@ private fun GlViewport(vm: Scene3DViewModel) {
                     } while (event.changes.any { it.pressed })
                     vm.endDrag()
                     if (!multi && moved <= 12f) {
-                        if (rigWs) vm.pickBone(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f)) else vm.pick(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
+                        if (meshWs) vm.pickMesh(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
+                        else if (rigWs) vm.pickBone(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f)) else vm.pick(down.position.x, down.position.y, size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
                     }
                 }
             }
         )
         val sel = vm.selected()
         Text(
-            (if (vm.workspace == Workspace.RIG) "Bone: " + (vm.selectedBone()?.name ?: "none") else (sel?.name ?: "No selection")) + "  ·  " + vm.mode.label,
+            (if (vm.workspace == Workspace.RIG) "Bone: " + (vm.selectedBone()?.name ?: "none") else if (vm.workspace == Workspace.MESH) "Mesh: " + (sel?.name ?: "") else (sel?.name ?: "No selection")) + "  ·  " + vm.mode.label,
             Modifier.padding(8.dp).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium
         )
@@ -368,6 +379,11 @@ private fun SceneSheet(vm: Scene3DViewModel, onDismiss: () -> Unit) {
                 LabeledSlider("Height", s.light.pitch, -10f, 90f, { it.toInt().toString() }) { s.light.pitch = it; vm.changed() }
                 LabeledSlider("Power", s.light.intensity, 0f, 2f, { "%.2f".format(it) }) { s.light.intensity = it; vm.changed() }
                 LabeledSlider("Ambient", s.light.ambient, 0f, 1f, { "%.2f".format(it) }) { s.light.ambient = it; vm.changed() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ground shadows", Modifier.weight(1f))
+                    Switch(s.shadows, { s.shadows = it; vm.changed() })
+                }
+                if (s.shadows) LabeledSlider("Shadow", s.shadowStrength, 0.05f, 0.9f, { "${(it * 100).toInt()}%" }) { s.shadowStrength = it; vm.changed() }
                 Text("Viewport", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Orthographic camera", Modifier.weight(1f))

@@ -331,7 +331,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun selectedBone(): Bone? = scene?.bones?.firstOrNull { it.id == selectedBoneId }
     val animateMode: Boolean get() = scene?.useClip == true
 
-    fun setWorkspace(w: Workspace) {
+    fun switchWorkspace(w: Workspace) {
         stopPlay()
         workspace = w
         mode = TransformMode.ORBIT

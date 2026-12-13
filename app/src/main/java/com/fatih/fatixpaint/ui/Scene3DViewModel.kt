@@ -338,6 +338,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun selectedBone(): Bone? = scene?.bones?.firstOrNull { it.id == selectedBoneId }
     val animateMode: Boolean get() = scene?.useClip == true
 
+    @JvmName("updateWorkspace")
     fun setWorkspace(w: Workspace) {
         stopPlay()
         workspace = w
@@ -713,6 +714,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         setWorkspace(Workspace.MODEL)
     }
 
+    @JvmName("updateMeshSelMode")
     fun setMeshSelMode(m: MeshSel) {
         meshSelMode = m
         clearSel()

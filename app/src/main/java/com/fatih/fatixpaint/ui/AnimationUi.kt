@@ -1,6 +1,13 @@
 package com.fatih.fatixpaint.ui
 
 import androidx.compose.foundation.background
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -47,16 +54,17 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     val frames = vm.animFrames
     var showOnion by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
-    var cellW by remember { mutableIntStateOf(56) }
+    var cellW by remember { mutableIntStateOf(72) }
     val listState = rememberLazyListState()
     LaunchedEffect(vm.currentFrame) {
         if (vm.currentFrame in frames.indices) listState.animateScrollToItem(vm.currentFrame)
     }
+    val epoch = vm.thumbEpoch
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { vm.togglePlay() }) { Text(if (vm.playing) "Pause" else "Play") }
@@ -70,23 +78,27 @@ fun AnimTimeline(vm: EditorViewModel) {
                 }
             }
             OutlinedButton(onClick = { showOnion = true }) { Text(if (vm.onionEnabled) "Onion: on" else "Onion: off") }
-            TextButton(onClick = { cellW = (cellW - 12).coerceAtLeast(32) }) { Text("Zoom −") }
-            TextButton(onClick = { cellW = (cellW + 12).coerceAtMost(104) }) { Text("Zoom +") }
+            TextButton(onClick = { cellW = (cellW - 16).coerceAtLeast(48) }) { Text("Zoom −") }
+            TextButton(onClick = { cellW = (cellW + 16).coerceAtMost(144) }) { Text("Zoom +") }
         }
         LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             itemsIndexed(frames) { i, f ->
                 val sel = i == vm.currentFrame
-                Column(
-                    Modifier.width(cellW.dp).height(48.dp)
-                        .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp))
-                        .border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(6.dp))
-                        .clickable { vm.selectFrame(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                val ver = vm.frameVersion(f.id)
+                val thumb by produceState<ImageBitmap?>(null, f.id, ver, epoch) {
+                    value = withContext(Dispatchers.Default) { vm.renderThumb(i)?.asImageBitmap() }
+                }
+                Box(
+                    Modifier.width(cellW.dp).height((cellW * 0.62f + 4f).dp)
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp))
+                        .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(6.dp))
+                        .clickable { vm.selectFrame(i) }
                 ) {
-                    Text("${i + 1}", style = MaterialTheme.typography.labelLarge)
+                    thumb?.let { Image(it, null, Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit) }
                     Text(
-                        (if (vm.frameHasContent(i)) "●" else "○") + (if (f.hold > 1) " ×${f.hold}" else ""),
-                        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center
+                        "${i + 1}" + (if (f.hold > 1) " ×${f.hold}" else "") + (if (vm.frameHasContent(i)) "" else " ○"),
+                        Modifier.align(Alignment.BottomStart).background(Color(0xAA000000)).padding(horizontal = 3.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelSmall
                     )
                 }
             }
@@ -99,6 +111,20 @@ fun AnimTimeline(vm: EditorViewModel) {
             TextButton(onClick = { vm.moveFrame(1) }) { Text("Move ▶") }
             TextButton(onClick = { vm.changeHold(-1) }) { Text("Hold −") }
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
+        }
+        val a = vm.audio
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (a == null) {
+                OutlinedButton(onClick = onPickAudio) { Text("♪ Add audio…") }
+            } else {
+                Text("♪ ${a.name}", style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onPickAudio) { Text("Replace") }
+                TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
+            }
+        }
+        if (a != null) {
+            LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }
+            LabeledSlider("Start", a.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(it.toInt()) }
         }
     }
     if (showOnion) OnionDialog(vm) { showOnion = false }
@@ -199,6 +225,22 @@ fun HybridDialog(vm: EditorViewModel, onEdit3D: () -> Unit, onDismiss: () -> Uni
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Camera turntable (orbit 360° over the timeline)", Modifier.weight(1f))
                     Switch(turntable, { turntable = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Live 3D preview in the canvas (half resolution)", Modifier.weight(1f))
+                    Switch(vm.livePreview, { vm.toggleLive(it) })
+                }
+                @Suppress("UNUSED_VARIABLE") val kt = vm.keyTick
+                val keyFrames = vm.cameraKeyFrames()
+                Text(
+                    "Camera keys at frames: " + (if (keyFrames.isEmpty()) "none" else keyFrames.joinToString { (it + 1).toString() }) +
+                        ". Set the 3D camera in “Edit 3D scene”, go to a frame, then set a key. Keys override the turntable.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { vm.setCameraKey() }) { Text("Key frame ${vm.currentFrame + 1}") }
+                    TextButton(onClick = { vm.deleteCameraKey() }) { Text("Delete key") }
+                    TextButton(onClick = { vm.clearCameraKeys() }) { Text("Clear") }
                 }
                 Text("Baking replaces the contents of the “3D render” track. The 3D clip plays at real time against the project FPS.", style = MaterialTheme.typography.bodySmall)
             }

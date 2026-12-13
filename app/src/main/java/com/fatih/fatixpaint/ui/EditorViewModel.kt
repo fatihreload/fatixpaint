@@ -25,6 +25,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fatih.fatixpaint.FatiXApp
 import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.AudioClip
+import com.fatih.fatixpaint.core.Clip
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.provider.OpenableColumns
+import androidx.compose.runtime.mutableStateMapOf
 import com.fatih.fatixpaint.core.DeviceProfile
 import com.fatih.fatixpaint.core.ExportGuard
 import com.fatih.fatixpaint.core.MemoryPressure
@@ -126,6 +132,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     onionPrev = a.onionPrev
                     onionNext = a.onionNext
                     onionOpacity = a.onionOpacity
+                    audio = a.audio
                     boundFrame = -1
                     bindFrame(a.current)
                 }
@@ -175,6 +182,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (touch) {
             doc?.layers?.getOrNull(activeLayerIndex)?.touched = true
             framesTick++
+            if (isAnim) bumpFrame()
         }
         dirty = true
         autosaveJob?.cancel()
@@ -189,6 +197,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         autosaveJob?.cancel()
         playJob?.cancel()
         exportJob?.cancel()
+        releasePlayer()
+        liveJob?.cancel()
         playing = false
         undoStack.forEach { it.bitmap.recycle() }
         redoStack.forEach { it.bitmap.recycle() }
@@ -472,6 +482,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- layers ----------
 
     private fun layersChanged() {
+        thumbEpoch++
         layersTick++
         revision++
         markDirty()
@@ -576,6 +587,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             fillPaint.color = d.background
             c.drawRect(0f, 0f, w, h, fillPaint)
         }
+        if (livePreview && !playing) {
+            liveBitmap?.let { lb ->
+                if (!lb.isRecycled) {
+                    layerPaint.alpha = 255
+                    layerPaint.isFilterBitmap = true
+                    c.drawBitmap(lb, null, android.graphics.RectF(0f, 0f, w, h), layerPaint)
+                }
+            }
+        }
         if (isAnim && onionEnabled && !playing) {
             for (k in onionPrev downTo 1) {
                 animFrames.getOrNull(boundFrame - k)?.let { drawOnion(c, it, 0xFFFF5A5A.toInt(), onionOpacity * (1f - (k - 1) * 0.25f)) }
@@ -659,6 +679,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         clearUndo()
         revision++
         framesTick++
+        if (livePreview) refreshLive()
     }
 
     private fun memoryOk(): Boolean {
@@ -680,7 +701,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 Frame(f.id, f.hold, m)
             } else Frame(f.id, f.hold, f.cels)
         }.toMutableList()
-        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity)
+        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity, audio)
     }
 
     fun frameHasContent(i: Int): Boolean {
@@ -759,17 +780,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         flushCurrent()
         playing = true
         playJob = viewModelScope.launch {
+            prepareAudio()
             var i = currentFrame
             var next = SystemClock.elapsedRealtime()
             while (true) {
                 currentFrame = i
+                syncAudio(i)
                 revision++
                 next += animFrames[i].hold * 1000L / fps
                 val wait = next - SystemClock.elapsedRealtime()
                 if (wait > 0) delay(wait)
                 i++
                 if (i >= animFrames.size) {
-                    if (loop) i = 0 else break
+                    if (loop) { i = 0; restartAudio() } else break
                 }
             }
             stopPlay()
@@ -779,6 +802,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun stopPlay() {
         if (!playing) return
         playJob?.cancel()
+        releasePlayer()
         playing = false
         bindFrame(currentFrame)
     }
@@ -807,6 +831,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         flushCurrent()
         val frames = animFrames.toList()
         val fpsNow = fps
+        val audioF = if (audio != null) audioFile() else null
+        val audioStartUs = (audio?.startFrame ?: 0).toLong() * 1_000_000L / fpsNow
+        var audioWritten = false
         exportJob = viewModelScope.launch {
             exporting = true
             exportProgress = 0f
@@ -852,7 +879,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         frames.forEachIndexed { i, f -> repeat(f.hold) { seq.add(i) } }
                         val bpp = when (o.quality) { 0 -> 0.05f; 2 -> 0.2f; else -> 0.1f }
                         val bitrate = (tw.toFloat() * th * fpsNow * bpp).toInt().coerceIn(500_000, 40_000_000)
-                        Mp4Exporter.export(tmp, tw, th, fpsNow, bitrate, seq.toIntArray(), render, { exportProgress = it }, { !isActive })
+                        audioWritten = Mp4Exporter.export(tmp, tw, th, fpsNow, bitrate, seq.toIntArray(), render, { exportProgress = it }, { !isActive }, audioF, audioStartUs)
                     }
                 }
                 withContext(Dispatchers.IO) {
@@ -861,7 +888,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         tmp.inputStream().use { it.copyTo(out) }
                     }
                 }
-                message = "Animation exported"
+                message = if (audioF != null && o.format == "mp4" && !audioWritten) "Animation exported (audio skipped: only AAC/M4A audio can be added to MP4)" else "Animation exported"
             } catch (e: CancellationException) {
                 message = "Export cancelled"
             } catch (t: Throwable) {
@@ -884,7 +911,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var bakeJob: Job? = null
 
     /** Called when the embedded 3D scene was edited. */
-    fun sceneEdited() { markDirty(false) }
+    fun sceneEdited() { markDirty(false); refreshLive() }
 
     fun cancelBake() { bakeJob?.cancel() }
 
@@ -933,8 +960,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val bitmaps = withContext(Dispatchers.Default) {
                     OffscreenGl.render(copy, w, h, n, { i ->
-                        if (copyClip != null) copy.frame = HybridMath.clipFrame(i, pf, copyClip.fps, copyClip.length, copyClip.loop)
-                        if (turntable) copy.camera.yaw = baseYaw + 360f * i / n
+                        poseScene(copy, copyClip, i, n, pf, turntable, baseYaw, hy)
                     }, { bakeProgress = it }, { !isActive })
                 }
                 for (i in 0 until n) animFrames[i].cels[trackId] = bitmaps[i]
@@ -1028,6 +1054,237 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         MemoryPressure.remove(memListener)
+        releasePlayer()
+        liveJob?.cancel()
         super.onCleared()
+    }
+
+    // ================= Phase 8: thumbnails, audio, camera keys, live 3D preview =================
+
+    val frameVer = mutableStateMapOf<String, Int>()
+    var thumbEpoch by mutableIntStateOf(0); private set
+    var audio by mutableStateOf<AudioClip?>(null); private set
+    var keyTick by mutableIntStateOf(0); private set
+    var livePreview by mutableStateOf(false); private set
+    private var liveBitmap: Bitmap? = null
+    private var liveJob: Job? = null
+    private var player: MediaPlayer? = null
+    private var audioStarted = false
+
+    fun frameVersion(id: String): Int = frameVer[id] ?: 0
+
+    private fun bumpFrame() {
+        animFrames.getOrNull(boundFrame)?.let { frameVer[it.id] = (frameVer[it.id] ?: 0) + 1 }
+    }
+
+    /** Small preview of one frame for the timeline (called off the main thread). */
+    fun renderThumb(i: Int, w: Int = 112): Bitmap? {
+        val d = doc ?: return null
+        val f = animFrames.getOrNull(i) ?: return null
+        val h = maxOf(1, (w * d.height / d.width.toFloat()).toInt())
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(if ((d.background ushr 24) == 0) 0xFFE8E8EE.toInt() else d.background)
+        c.scale(w / d.width.toFloat(), h / d.height.toFloat())
+        val p = Paint(Paint.FILTER_BITMAP_FLAG)
+        val bound = i == boundFrame
+        for (l in d.layers.toList()) {
+            if (!l.visible) continue
+            val cel: Bitmap? = if (bound) (if (l.touched) l.bitmap else null) else f.cels[l.id]
+            if (cel == null || cel.isRecycled) continue
+            p.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
+            try { c.drawBitmap(cel, 0f, 0f, p) } catch (_: Exception) {}
+        }
+        return bmp
+    }
+
+    // ----- audio -----
+
+    private fun audioFile(): File? {
+        val a = audio ?: return null
+        val f = File(getApplication<Application>().cacheDir, "audio_cache.${a.ext}")
+        if (!f.exists() || f.length() != a.bytes.size.toLong()) f.writeBytes(a.bytes)
+        return f
+    }
+
+    fun importAudio(uri: Uri) {
+        if (!isAnim || busy()) return
+        val cr = getApplication<Application>().contentResolver
+        val cache = getApplication<Application>().cacheDir
+        viewModelScope.launch {
+            try {
+                val (bytes, name) = withContext(Dispatchers.IO) {
+                    val b = cr.openInputStream(uri).use { ins ->
+                        requireNotNull(ins) { "Cannot open the file" }
+                        ins.readBytes()
+                    }
+                    if (b.size > 25 * 1024 * 1024) throw java.io.IOException("Audio file is larger than 25 MB")
+                    var nm = "audio"
+                    cr.query(uri, null, null, null, null)?.use { c ->
+                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && c.moveToFirst()) nm = c.getString(i)
+                    }
+                    Pair(b, nm)
+                }
+                val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "m4a" }.take(5)
+                val ok = withContext(Dispatchers.IO) {
+                    val f = File(cache, "audio_check.$ext")
+                    f.writeBytes(bytes)
+                    try {
+                        val r = MediaMetadataRetriever()
+                        r.setDataSource(f.path)
+                        val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        r.release()
+                        dur != null
+                    } catch (_: Throwable) {
+                        false
+                    } finally {
+                        f.delete()
+                    }
+                }
+                if (!ok) throw java.io.IOException("This audio format is not supported on this device")
+                audio = AudioClip(name, ext, bytes)
+                framesTick++
+                markDirty(false)
+                message = "Audio added: $name (any playable format previews; MP4 export includes AAC/M4A only)"
+            } catch (t: Throwable) {
+                error = "Audio import failed: ${t.message}"
+            }
+        }
+    }
+
+    fun removeAudio() { stopPlay(); audio = null; framesTick++; markDirty(false) }
+    fun setAudioVolume(v: Float) { audio?.volume = v.coerceIn(0f, 1f); player?.setVolume(v, v); framesTick++; markDirty(false) }
+    fun setAudioStart(f: Int) { audio?.startFrame = f.coerceAtLeast(0); framesTick++; markDirty(false) }
+
+    private fun prepareAudio() {
+        releasePlayer()
+        val a = audio ?: return
+        val f = audioFile() ?: return
+        try {
+            val mp = MediaPlayer()
+            mp.setDataSource(f.path)
+            mp.prepare()
+            mp.setVolume(a.volume, a.volume)
+            player = mp
+            audioStarted = false
+        } catch (t: Throwable) {
+            message = "Audio preview failed: ${t.message}"
+            releasePlayer()
+        }
+    }
+
+    private fun syncAudio(frameIdx: Int) {
+        val a = audio ?: return
+        val mp = player ?: return
+        if (audioStarted) return
+        val tlMs = animFrames.take(frameIdx).sumOf { it.hold }.toLong() * 1000L / fps
+        val startMs = a.startFrame.toLong() * 1000L / fps
+        if (tlMs >= startMs) {
+            try {
+                mp.seekTo((tlMs - startMs).toInt())
+                mp.start()
+                audioStarted = true
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun restartAudio() {
+        try { player?.pause() } catch (_: Throwable) {}
+        audioStarted = false
+    }
+
+    private fun releasePlayer() {
+        try { player?.release() } catch (_: Throwable) {}
+        player = null
+        audioStarted = false
+    }
+
+    // ----- camera keys (hybrid) -----
+
+    fun cameraKeyFrames(): List<Int> = hybrid?.cameraKeys?.keys?.toList() ?: emptyList()
+
+    fun setCameraKey() {
+        val sc = hybridScene ?: return
+        val hy = hybrid ?: return
+        val c = sc.camera
+        hy.cameraKeys[currentFrame] = floatArrayOf(c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2])
+        keyTick++
+        markDirty(false)
+        message = "Camera key set at frame ${currentFrame + 1}"
+        refreshLive()
+    }
+
+    fun deleteCameraKey() {
+        hybrid?.cameraKeys?.remove(currentFrame)
+        keyTick++
+        markDirty(false)
+        refreshLive()
+    }
+
+    fun clearCameraKeys() {
+        hybrid?.cameraKeys?.clear()
+        keyTick++
+        markDirty(false)
+        refreshLive()
+    }
+
+    private fun poseScene(copy: Scene3D, clip: Clip?, i: Int, n: Int, pf: Int, turntable: Boolean, baseYaw: Float, hy: HybridInfo) {
+        if (clip != null) copy.frame = HybridMath.clipFrame(i, pf, clip.fps, clip.length, clip.loop)
+        val ck = HybridMath.camAt(hy.cameraKeys, i)
+        if (ck != null) {
+            copy.camera.yaw = ck[0]; copy.camera.pitch = ck[1]; copy.camera.dist = ck[2]
+            copy.camera.target[0] = ck[3]; copy.camera.target[1] = ck[4]; copy.camera.target[2] = ck[5]
+        } else if (turntable) {
+            copy.camera.yaw = baseYaw + 360f * i / maxOf(1, n)
+        }
+    }
+
+    // ----- live 3D preview (half resolution, re-rendered when the frame or scene changes) -----
+
+    fun toggleLive(on: Boolean) {
+        livePreview = on
+        if (on) {
+            refreshLive()
+        } else {
+            liveJob?.cancel()
+            liveBitmap = null
+            revision++
+        }
+    }
+
+    fun refreshLive() {
+        if (!livePreview || baking || exporting || playing) return
+        val d = doc ?: return
+        val sc = hybridScene ?: return
+        val hy = hybrid ?: return
+        liveJob?.cancel()
+        val frame = currentFrame
+        val n = animFrames.size
+        val pf = fps
+        val turntable = hy.turntable
+        val copy = Scene3D.fromJson(sc.toJson(), sc.textures)
+        val clip = Rig.activeClip(copy)
+        copy.useClip = clip != null
+        val baseYaw = copy.camera.yaw
+        val w = maxOf(2, d.width / 2)
+        val h = maxOf(2, d.height / 2)
+        liveJob = viewModelScope.launch {
+            try {
+                delay(150)
+                val list = withContext(Dispatchers.Default) {
+                    OffscreenGl.render(copy, w, h, 1, { _ -> poseScene(copy, clip, frame, n, pf, turntable, baseYaw, hy) }, { }, { !isActive })
+                }
+                val old = liveBitmap
+                liveBitmap = list.firstOrNull()
+                old?.recycle()
+                revision++
+            } catch (e: CancellationException) {
+            } catch (t: Throwable) {
+                livePreview = false
+                message = "Live 3D preview failed: ${t.message}"
+            }
+        }
     }
 }

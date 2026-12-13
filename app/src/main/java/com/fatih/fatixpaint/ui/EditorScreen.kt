@@ -73,7 +73,6 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -129,6 +128,9 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     val seqLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importImageSequence(uris)
     }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importAudio(uri)
+    }
     val gifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { uri ->
         val o = pendingOpts
         if (uri != null && o != null) vm.exportAnimation(uri, o)
@@ -175,7 +177,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                             DropdownMenuItem(text = { Text("Export PNG") }, onClick = { menu = false; exportLauncher.launch("${vm.projectName}.png") })
                             if (vm.isHybrid) DropdownMenuItem(text = { Text("3D scene / bake…") }, onClick = { menu = false; vm.stopPlay(); showHybrid = true })
                             if (vm.isAnim) DropdownMenuItem(text = { Text("Import image sequence…") }, onClick = { menu = false; vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) })
-                            if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF/PNG)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
+                            if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF/PNG, with audio)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
                         }
                     }
                 }
@@ -184,7 +186,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm) }
-            if (vm.isAnim) AnimTimeline(vm)
+            if (vm.isAnim) AnimTimeline(vm) { audioPicker.launch(arrayOf("audio/*")) }
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(Tool.values().toList()) { t ->

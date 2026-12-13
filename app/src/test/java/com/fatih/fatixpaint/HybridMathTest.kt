@@ -22,4 +22,15 @@ class HybridMathTest {
         assertEquals(15, HybridMath.framesNeeded(30, 24, 12))
         assertEquals(13, HybridMath.framesNeeded(25, 24, 12))
     }
+
+    @Test fun cameraKeysInterpolateAndHold() {
+        val keys = java.util.concurrent.ConcurrentSkipListMap<Int, FloatArray>()
+        assertEquals(null, HybridMath.camAt(keys, 3))
+        keys[2] = floatArrayOf(0f, 10f, 4f, 0f, 0f, 0f)
+        keys[6] = floatArrayOf(80f, 30f, 8f, 1f, 0f, 0f)
+        assertEquals(0f, HybridMath.camAt(keys, 0)!![0], 0.001f)
+        assertEquals(40f, HybridMath.camAt(keys, 4)!![0], 0.001f)
+        assertEquals(6f, HybridMath.camAt(keys, 4)!![2], 0.001f)
+        assertEquals(80f, HybridMath.camAt(keys, 20)!![0], 0.001f)
+    }
 }

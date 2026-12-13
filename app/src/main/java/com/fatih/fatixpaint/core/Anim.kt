@@ -17,17 +17,22 @@ class AnimInfo(
     var onionEnabled: Boolean = true,
     var onionPrev: Int = 1,
     var onionNext: Int = 1,
-    var onionOpacity: Float = 0.35f
+    var onionOpacity: Float = 0.35f,
+    var audio: AudioClip? = null
 )
 
 class ExportOpts(val format: String, val height: Int, val quality: Int)
 
 val FPS_PRESETS = listOf(12, 15, 24, 30, 60)
 
+class AudioClip(val name: String, val ext: String, val bytes: ByteArray, var volume: Float = 1f, var startFrame: Int = 0)
+
 class HybridInfo(
     var bakeTrackId: String? = null,
     var turntable: Boolean = false,
-    var matchLength: Boolean = true
+    var matchLength: Boolean = true,
+    /** 2D frame -> [yaw, pitch, dist, targetX, targetY, targetZ] */
+    val cameraKeys: java.util.concurrent.ConcurrentSkipListMap<Int, FloatArray> = java.util.concurrent.ConcurrentSkipListMap()
 )
 
 object HybridMath {
@@ -35,6 +40,17 @@ object HybridMath {
     fun clipFrame(frame: Int, projectFps: Int, clipFps: Int, clipLength: Int, loop: Boolean): Float {
         val cf = frame.toFloat() / projectFps * clipFps
         return if (loop) cf % clipLength else cf.coerceAtMost((clipLength - 1).toFloat())
+    }
+
+    /** Linear camera interpolation between keys (held before the first / after the last key); null if no keys. */
+    fun camAt(keys: java.util.NavigableMap<Int, FloatArray>, frame: Int): FloatArray? {
+        if (keys.isEmpty()) return null
+        val lo = keys.floorEntry(frame)
+        val hi = keys.ceilingEntry(frame)
+        if (lo == null) return hi.value.copyOf()
+        if (hi == null || lo.key == hi.key) return lo.value.copyOf()
+        val t = (frame - lo.key).toFloat() / (hi.key - lo.key)
+        return FloatArray(6) { lo.value[it] + (hi.value[it] - lo.value[it]) * t }
     }
 
     fun framesNeeded(clipLength: Int, clipFps: Int, projectFps: Int): Int =

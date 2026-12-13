@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.AudioClip
 import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.HybridInfo
 import com.fatih.fatixpaint.core.PaintDocument
@@ -28,7 +29,7 @@ import java.util.zip.ZipOutputStream
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 4
+    const val VERSION = 5
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
@@ -82,7 +83,7 @@ object ProjectFormat {
             layersJson.put(lj)
         }
         val m = JSONObject()
-            .put("formatVersion", if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
+            .put("formatVersion", if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
             .put("id", meta.id).put("name", meta.name).put("type", meta.type)
             .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
             .put("width", doc.width).put("height", doc.height)
@@ -97,15 +98,23 @@ object ProjectFormat {
                 }
                 fa.put(JSONObject().put("id", f.id).put("hold", f.hold).put("cels", ca))
             }
-            m.put("animation", JSONObject().put("fps", anim.fps).put("current", anim.current)
+            val aj = JSONObject().put("fps", anim.fps).put("current", anim.current)
                 .put("onionEnabled", anim.onionEnabled).put("onionPrev", anim.onionPrev)
                 .put("onionNext", anim.onionNext).put("onionOpacity", anim.onionOpacity.toDouble())
-                .put("frames", fa))
+                .put("frames", fa)
+            anim.audio?.let { a ->
+                aj.put("audio", JSONObject().put("file", "audio/track.${a.ext}").put("name", a.name).put("ext", a.ext)
+                    .put("volume", a.volume.toDouble()).put("startFrame", a.startFrame))
+            }
+            m.put("animation", aj)
         }
         if (sceneJson != null) {
             m.put("scene", sceneJson)
             val hy = hybrid ?: HybridInfo()
             val hj = JSONObject().put("turntable", hy.turntable).put("matchLength", hy.matchLength)
+            val ck = JSONArray()
+            for ((cf, cv) in hy.cameraKeys) ck.put(JSONObject().put("f", cf).put("v", JSONArray(cv.map { it.toDouble() })))
+            hj.put("cameraKeys", ck)
             hy.bakeTrackId?.let { hj.put("bakeTrack", it) }
             m.put("hybrid", hj)
         }
@@ -130,6 +139,11 @@ object ProjectFormat {
                 zip.write(PngCache.bytes(cel))
                 zip.closeEntry()
             }
+        }
+        anim?.audio?.let { a ->
+            zip.putNextEntry(ZipEntry("audio/track.${a.ext}"))
+            zip.write(a.bytes)
+            zip.closeEntry()
         }
         if (thumb != null) {
             zip.putNextEntry(ZipEntry(THUMB))
@@ -248,6 +262,11 @@ object ProjectFormat {
                 onionNext = an.optInt("onionNext", 1).coerceIn(0, 3),
                 onionOpacity = an.optDouble("onionOpacity", 0.35).toFloat().coerceIn(0.05f, 0.9f)
             )
+            an.optJSONObject("audio")?.let { aj ->
+                val bytes = entries[aj.optString("file")] ?: throw IOException("Audio data of this project is missing")
+                anim!!.audio = AudioClip(aj.optString("name", "audio"), aj.optString("ext", "m4a"), bytes,
+                    aj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f), aj.optInt("startFrame", 0).coerceAtLeast(0))
+            }
         }
         var scene: Scene3D? = null
         var hybrid: HybridInfo? = null
@@ -263,6 +282,13 @@ object ProjectFormat {
             scene = Scene3D.fromJson(sj, tex)
             val hj = m.optJSONObject("hybrid")
             hybrid = HybridInfo(hj?.optString("bakeTrack", "")?.ifEmpty { null }, hj?.optBoolean("turntable", false) ?: false, hj?.optBoolean("matchLength", true) ?: true)
+            hj?.optJSONArray("cameraKeys")?.let { ck ->
+                for (q in 0 until ck.length()) {
+                    val kj = ck.getJSONObject(q)
+                    val va = kj.getJSONArray("v")
+                    if (va.length() >= 6) hybrid!!.cameraKeys[kj.getInt("f")] = FloatArray(6) { va.getDouble(it).toFloat() }
+                }
+            }
         }
         return Loaded(meta, doc, anim, scene, hybrid)
     }

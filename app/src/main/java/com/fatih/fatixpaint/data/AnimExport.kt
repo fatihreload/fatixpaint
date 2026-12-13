@@ -3,6 +3,7 @@ package com.fatih.fatixpaint.data
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecList
+import android.media.MediaExtractor
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -176,8 +177,9 @@ object Mp4Exporter {
 
     fun export(
         file: File, w: Int, h: Int, fps: Int, bitrate: Int, seq: IntArray,
-        render: (Int) -> Bitmap, onProgress: (Float) -> Unit, cancelled: () -> Boolean
-    ) {
+        render: (Int) -> Bitmap, onProgress: (Float) -> Unit, cancelled: () -> Boolean,
+        audioFile: File? = null, audioStartUs: Long = 0L
+    ): Boolean {
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
         val format = MediaFormat.createVideoFormat(mime, w, h)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -188,10 +190,33 @@ object Mp4Exporter {
         var muxer: MediaMuxer? = null
         var muxStarted = false
         var lastBmp: Bitmap? = null
+        var audioWritten = false
+        var audioTrack = -1
+        var audioFmt: MediaFormat? = null
+        var extractor: MediaExtractor? = null
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (audioFile != null) {
+                try {
+                    val ex = MediaExtractor()
+                    ex.setDataSource(audioFile.path)
+                    for (ti in 0 until ex.trackCount) {
+                        val f = ex.getTrackFormat(ti)
+                        if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/mp4a") == true) {
+                            ex.selectTrack(ti)
+                            extractor = ex
+                            audioFmt = f
+                            break
+                        }
+                    }
+                    if (extractor == null) ex.release()
+                } catch (_: Exception) {
+                    extractor = null
+                    audioFmt = null
+                }
+            }
             var track = -1
             var done = false
             val info = MediaCodec.BufferInfo()
@@ -203,6 +228,7 @@ object Mp4Exporter {
                     if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) return
                     if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         track = mux.addTrack(codec.outputFormat)
+                        audioFmt?.let { audioTrack = mux.addTrack(it) }
                         mux.start()
                         muxStarted = true
                     } else if (oi >= 0) {
@@ -257,14 +283,35 @@ object Mp4Exporter {
                 if (cancelled()) throw CancellationException("cancelled")
                 drain(10000)
             }
+            val ex = extractor
+            if (ex != null && audioTrack >= 0 && muxStarted) {
+                val abuf = java.nio.ByteBuffer.allocate(512 * 1024)
+                val ai = MediaCodec.BufferInfo()
+                val durationUs = seq.size * 1_000_000L / fps
+                while (true) {
+                    if (cancelled()) throw CancellationException("cancelled")
+                    abuf.clear()
+                    val n = ex.readSampleData(abuf, 0)
+                    if (n < 0) break
+                    val t = ex.sampleTime + audioStartUs
+                    if (t > durationUs) break
+                    val fl = if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    ai.set(0, n, t, fl)
+                    mux.writeSampleData(audioTrack, abuf, ai)
+                    ex.advance()
+                }
+                audioWritten = true
+            }
             onProgress(1f)
         } finally {
             lastBmp?.recycle()
+            try { extractor?.release() } catch (_: Exception) {}
             try { codec.stop() } catch (_: Exception) {}
             codec.release()
             try { if (muxStarted) muxer?.stop() } catch (_: Exception) {}
             try { muxer?.release() } catch (_: Exception) {}
         }
+        return audioWritten
     }
 
     private fun fillImage(img: Image, px: IntArray, w: Int, h: Int) {

@@ -1211,17 +1211,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!isAnim || busy()) return
         val layer = d.layers.getOrNull(activeLayerIndex) ?: return
         if (layer.locked) { message = "Active track is locked"; return }
-        val sorted = uris.sortedBy { it.lastPathSegment ?: it.toString() }
+        // Keep the order returned by the multi-select document picker. Sorting by URI
+        // can silently scramble a numbered image sequence (for example 1, 10, 2).
+        val selectedUris = uris.distinct()
         flushCurrent()
         val start = boundFrame.coerceAtLeast(0)
-        if (start + sorted.size > 240) { message = "A project can have at most 240 frames"; return }
-        val bytes = d.width.toLong() * d.height * 4 * sorted.size
+        if (animFrames.size + selectedUris.size > 240) { message = "A project can have at most 240 frames"; return }
+        val bytes = d.width.toLong() * d.height * 4 * selectedUris.size
         if (bytes > Runtime.getRuntime().maxMemory() * 0.4) { message = "Too many images for this canvas size"; return }
         val cr = getApplication<Application>().contentResolver
         viewModelScope.launch {
             try {
                 val bmps = withContext(Dispatchers.IO) {
-                    sorted.map { uri ->
+                    selectedUris.map { uri ->
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
                         var sample = 1
@@ -1239,15 +1241,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         out
                     }
                 }
-                bmps.forEachIndexed { k, b ->
-                    val fi = start + k
-                    while (animFrames.size <= fi) animFrames.add(Frame())
-                    animFrames[fi].cels[layer.id] = b
+                // Insert a fresh frame for every selected image so existing frames
+                // are preserved instead of being overwritten.
+                animFrames.addAll(start, List(bmps.size) { Frame() })
+                bmps.forEachIndexed { k, bitmap ->
+                    animFrames[start + k].cels[layer.id] = bitmap
                 }
                 boundFrame = -1
                 bindFrame(start)
                 markDirty(false)
-                message = "Imported ${bmps.size} images as frames"
+                message = "Imported ${bmps.size} images into ${bmps.size} new frames"
             } catch (t: Throwable) {
                 error = "Import failed: ${t.message}"
             }

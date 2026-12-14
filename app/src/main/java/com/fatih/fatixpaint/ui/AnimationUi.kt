@@ -55,7 +55,7 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     @Suppress("UNUSED_VARIABLE") val revision = vm.revision
     val hasBackgroundImage = vm.doc?.backgroundBitmap != null
@@ -129,6 +129,7 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
                 TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
             OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
+            OutlinedButton(onClick = onPickImageSequence) { Text("Import many images") }
             OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
             if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }

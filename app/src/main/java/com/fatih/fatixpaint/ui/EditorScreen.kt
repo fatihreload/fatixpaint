@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +75,6 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -85,6 +86,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fatih.fatixpaint.core.ExportOpts
+import com.fatih.fatixpaint.core.BlendMode
 import com.fatih.fatixpaint.core.PaintLayer
 import com.fatih.fatixpaint.core.PixelOps
 import com.fatih.fatixpaint.core.Tool
@@ -194,6 +196,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                         FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
                     }
                 }
+                ToolOptions(vm)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(44.dp).background(Color(vm.color), CircleShape)
@@ -233,6 +236,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
             confirmButton = { TextButton(onClick = { showBrush = false }) { Text("Done") } }
         )
     }
+    if (vm.textRequest != null) TextDialog(vm)
     if (showLayers) LayersSheet(vm) { showLayers = false }
     if (showExport) {
         ExportDialog(onDismiss = { showExport = false }) { o ->
@@ -289,8 +293,30 @@ private fun PaintCanvas(vm: EditorViewModel) {
                     val tool = vm.tool
                     fun toDoc(p: Offset) = Offset((p.x - offset.x) / scale, (p.y - offset.y) / scale)
                     val p0 = toDoc(down.position)
+                    if (vm.floatingActive) {
+                        do {
+                            val fe = awaitPointerEvent()
+                            val fp = fe.changes.count { it.pressed }
+                            if (fp >= 2) {
+                                val z = fe.calculateZoom()
+                                val rot = fe.calculateRotation()
+                                val pan = fe.calculatePan()
+                                val cen = toDoc(fe.calculateCentroid())
+                                vm.floatGesture(z, rot, pan.x / scale, pan.y / scale, cen.x, cen.y)
+                                fe.changes.forEach { it.consume() }
+                            } else if (fp == 1) {
+                                val fc = fe.changes.first { it.pressed }
+                                val dlt = fc.positionChange()
+                                vm.floatGesture(1f, 0f, dlt.x / scale, dlt.y / scale, 0f, 0f)
+                                fc.consume()
+                            }
+                        } while (fe.changes.any { it.pressed })
+                        return@awaitEachGesture
+                    }
                     var multi = false
                     var drawing = false
+                    val selTool = tool.isSelect
+                    if (selTool) vm.selBegin(p0.x, p0.y)
                     if (tool.paints) {
                         // stylus eraser end or barrel button = temporary eraser
                         val erase = down.type == PointerType.Eraser || currentEvent.buttons.isSecondaryPressed
@@ -315,9 +341,15 @@ private fun PaintCanvas(vm: EditorViewModel) {
                             val p = toDoc(c.position)
                             vm.strokeTo(p.x, p.y, pressure(c))
                             c.consume()
+                        } else if (!multi && pressed == 1 && selTool) {
+                            val c = event.changes.first { it.pressed }
+                            val p = toDoc(c.position)
+                            vm.selMove(p.x, p.y)
+                            c.consume()
                         }
                     } while (event.changes.any { it.pressed })
                     if (drawing) vm.endStroke()
+                    else if (selTool) { if (multi) vm.deselect() else vm.selEnd() }
                     else if (!multi && !tool.paints) vm.tapTool(p0.x, p0.y)
                 }
             }
@@ -437,13 +469,36 @@ private fun LayerRow(l: PaintLayer, i: Int, selected: Boolean, vm: EditorViewMod
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(l.visible, { vm.toggleVisible(i) })
             Text(
-                (if (l.locked) "🔒 " else "") + l.name, Modifier.weight(1f).clickable { vm.setActive(i) },
+                (if (l.locked) "🔒 " else "") + l.name + (if (l.mask != null) " ▣" else "") + (if (l.clip) " ↳" else ""), Modifier.weight(1f).clickable { vm.setActive(i) },
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Text("${(l.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
         }
         if (selected) {
             Slider(l.opacity, { vm.setLayerOpacity(i, it) })
+            var blendMenu by remember { mutableStateOf(false) }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Box {
+                    TextButton(onClick = { blendMenu = true }) { Text("Blend: ${l.blend.label}") }
+                    DropdownMenu(expanded = blendMenu, onDismissRequest = { blendMenu = false }) {
+                        BlendMode.values().forEach { b ->
+                            DropdownMenuItem(text = { Text(b.label) }, onClick = { blendMenu = false; vm.setBlend(i, b) })
+                        }
+                    }
+                }
+                TextButton(onClick = { vm.toggleClip(i) }) { Text(if (l.clip) "Unclip" else "Clip to below") }
+                TextButton(onClick = { vm.toggleAlphaLock(i) }) { Text(if (l.alphaLock) "Alpha lock: on" else "Alpha lock") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                if (l.mask == null) {
+                    TextButton(onClick = { vm.addMask(i) }) { Text("Add mask") }
+                } else {
+                    TextButton(onClick = { vm.toggleMaskEdit() }) { Text(if (vm.maskEdit && selected) "Edit layer" else "Edit mask") }
+                    TextButton(onClick = { vm.invertMask(i) }) { Text("Invert mask") }
+                    TextButton(onClick = { vm.applyMask(i) }) { Text("Apply mask") }
+                    TextButton(onClick = { vm.deleteMask(i) }) { Text("Delete mask") }
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TextButton(onClick = { vm.moveLayer(i, 1) }) { Text("Up") }
                 TextButton(onClick = { vm.moveLayer(i, -1) }) { Text("Down") }

@@ -2,6 +2,10 @@ package com.fatih.fatixpaint.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -25,6 +29,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fatih.fatixpaint.FatiXApp
 import com.fatih.fatixpaint.core.AnimInfo
+import com.fatih.fatixpaint.core.BlendMode
+import com.fatih.fatixpaint.core.LayerRender
 import com.fatih.fatixpaint.core.AudioClip
 import com.fatih.fatixpaint.core.Clip
 import android.media.MediaMetadataRetriever
@@ -62,7 +68,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private class UndoEntry(val layerId: String, val bitmap: Bitmap)
+private class UndoEntry(val layerId: String, val bitmap: Bitmap, val isMask: Boolean = false)
 
 private class Profile(val scale: Float, val spacing: Float, val composite: Float)
 
@@ -199,6 +205,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         exportJob?.cancel()
         releasePlayer()
         liveJob?.cancel()
+        renderScratch?.recycle()
+        renderScratch = null
         playing = false
         undoStack.forEach { it.bitmap.recycle() }
         redoStack.forEach { it.bitmap.recycle() }
@@ -266,6 +274,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun step(): Float = max(1f, size * profile(tool).scale * profile(tool).spacing)
 
     private fun stamp(x: Float, y: Float, p: Float) {
+        stampOne(x, y, p)
+        if (symmetry == 0) return
+        val w = doc?.width?.toFloat() ?: return
+        val h = doc?.height?.toFloat() ?: return
+        if (symmetry and 1 != 0) stampOne(w - x, y, p)
+        if (symmetry and 2 != 0) stampOne(x, h - y, p)
+        if (symmetry == 3) stampOne(w - x, h - y, p)
+    }
+
+    private fun stampOne(x: Float, y: Float, p: Float) {
         val c = targetCanvas ?: return
         val prof = profile(tool)
         val pf = if (pressureEnabled) 0.25f + 0.75f * p else 1f
@@ -277,11 +295,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             Tool.PENCIL -> 0.85f
             else -> 1f
         }
-        val alpha = when (tool) {
+        val a0 = when (tool) {
             Tool.ERASER -> opacity
             Tool.AIRBRUSH -> 0.18f
             else -> 1f
         }
+        val alpha = if (strokeDirect && tool != Tool.ERASER) a0 * opacity else a0
         val base = if (erase) Color.BLACK else color
         val col = (base and 0xFFFFFF) or ((alpha * 255f).roundToInt().coerceIn(1, 255) shl 24)
         stampPaint.reset()
@@ -313,31 +332,54 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         toNext = pos - dist
     }
 
+    private var strokeDirect = false
+    private var strokeMask = false
+    private var strokeTarget: Bitmap? = null
+    private var shapeSx = 0f
+    private var shapeSy = 0f
+
     fun beginStroke(x: Float, y: Float, p: Float, eraser: Boolean = false): Boolean {
         val d = doc ?: return false
         if (playing || exporting || baking) return false
+        if (floating != null) { message = "Apply or cancel the transform first"; return false }
         val layer = d.layers.getOrNull(activeLayerIndex) ?: return false
         if (layer.locked || !layer.visible) {
             message = "Active layer is locked or hidden"
             return false
         }
+        val maskMode = maskEdit && layer.mask != null
+        val effTool = if (eraser && tool != Tool.ERASER) Tool.ERASER else tool
+        if (maskMode && effTool.isShape) { message = "Shapes are not available while editing a mask"; return false }
+        if (!maskMode && layer.alphaLock && effTool == Tool.ERASER) { message = "Alpha lock is on: the eraser is disabled on this layer"; return false }
         if (eraser && tool != Tool.ERASER) {
             savedTool = tool
             tool = Tool.ERASER
         }
-        undoBase = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val target = if (maskMode) layer.mask!! else layer.bitmap
+        undoBase = target.copy(target.config ?: Bitmap.Config.ARGB_8888, false)
         strokeLayer = layer
-        if (tool == Tool.ERASER) {
-            targetCanvas = Canvas(layer.bitmap)
+        strokeTarget = target
+        strokeMask = maskMode
+        strokeDirect = maskMode || tool == Tool.ERASER
+        val cv: Canvas
+        if (strokeDirect) {
+            cv = Canvas(target)
         } else {
             val sb = strokeBitmap?.takeIf { it.width == d.width && it.height == d.height }
                 ?: Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888).also { strokeBitmap = it }
             sb.eraseColor(0)
-            targetCanvas = Canvas(sb)
+            cv = Canvas(sb)
         }
+        selection?.let { cv.clipPath(it) }
+        targetCanvas = cv
         strokeActive = true
         lastX = x; lastY = y; lastP = p
         rawX = x; rawY = y; rawP = p
+        if (tool.isShape) {
+            shapeSx = x; shapeSy = y
+            revision++
+            return true
+        }
         stamp(x, y, p)
         toNext = step()
         revision++
@@ -346,6 +388,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun strokeTo(x: Float, y: Float, p: Float) {
         if (!strokeActive) return
+        if (tool.isShape) { shapeTo(x, y); return }
         val k = 1f - stabilization.coerceIn(0f, 0.92f)
         val nx = lastX + (x - lastX) * k
         val ny = lastY + (y - lastY) * k
@@ -356,21 +399,78 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         revision++
     }
 
+    private val fillPaint2 = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun strokeLine(x0: Float, y0: Float, x1: Float, y1: Float) {
+        toNext = 0f
+        segment(x0, y0, 1f, x1, y1, 1f)
+        stamp(x1, y1, 1f)
+    }
+
+    private fun fillShape(x0: Float, y0: Float, x1: Float, y1: Float, oval: Boolean) {
+        val c = targetCanvas ?: return
+        val w = doc?.width?.toFloat() ?: return
+        val h = doc?.height?.toFloat() ?: return
+        fillPaint2.reset()
+        fillPaint2.isAntiAlias = true
+        fillPaint2.color = color or 0xFF000000.toInt()
+        val l = minOf(x0, x1); val t = minOf(y0, y1); val r = maxOf(x0, x1); val b = maxOf(y0, y1)
+        fun one(L: Float, T: Float, R: Float, B: Float) {
+            if (oval) c.drawOval(RectF(L, T, R, B), fillPaint2) else c.drawRect(L, T, R, B, fillPaint2)
+        }
+        one(l, t, r, b)
+        if (symmetry and 1 != 0) one(w - r, t, w - l, b)
+        if (symmetry and 2 != 0) one(l, h - b, r, h - t)
+        if (symmetry == 3) one(w - r, h - b, w - l, h - t)
+    }
+
+    private fun shapeTo(x: Float, y: Float) {
+        val sb = strokeBitmap ?: return
+        sb.eraseColor(0)
+        rawX = x; rawY = y
+        val sx = shapeSx
+        val sy = shapeSy
+        when (tool) {
+            Tool.LINE -> strokeLine(sx, sy, x, y)
+            Tool.RECT -> if (shapeFill) fillShape(sx, sy, x, y, false) else {
+                strokeLine(sx, sy, x, sy); strokeLine(x, sy, x, y); strokeLine(x, y, sx, y); strokeLine(sx, y, sx, sy)
+            }
+            Tool.ELLIPSE -> if (shapeFill) fillShape(sx, sy, x, y, true) else {
+                val cx = (sx + x) / 2f; val cy = (sy + y) / 2f
+                val rx = kotlin.math.abs(x - sx) / 2f; val ry = kotlin.math.abs(y - sy) / 2f
+                val n = 96
+                var px = cx + rx
+                var py = cy
+                for (k in 1..n) {
+                    val ang = (2.0 * Math.PI * k / n).toFloat()
+                    val qx = cx + rx * kotlin.math.cos(ang)
+                    val qy = cy + ry * kotlin.math.sin(ang)
+                    strokeLine(px, py, qx, qy)
+                    px = qx; py = qy
+                }
+            }
+            else -> {}
+        }
+        revision++
+    }
+
     private fun overlayAlpha(): Float = opacity * profile(tool).composite
 
     fun endStroke() {
         if (!strokeActive) return
-        segment(lastX, lastY, lastP, rawX, rawY, rawP)
+        if (!tool.isShape) segment(lastX, lastY, lastP, rawX, rawY, rawP)
         val layer = strokeLayer
         val base = undoBase
         if (layer != null && base != null) {
-            if (tool != Tool.ERASER) {
+            if (!strokeDirect) {
                 strokeBitmap?.let {
                     compPaint.alpha = (overlayAlpha() * 255f).roundToInt().coerceIn(0, 255)
+                    compPaint.xfermode = if (layer.alphaLock) PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP) else null
                     Canvas(layer.bitmap).drawBitmap(it, 0f, 0f, compPaint)
+                    compPaint.xfermode = null
                 }
             }
-            pushUndo(layer.id, base)
+            pushUndo(layer.id, base, strokeMask)
         }
         clearStrokeState()
         markDirty()
@@ -379,10 +479,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelStroke() {
         if (!strokeActive) return
-        val layer = strokeLayer
         val base = undoBase
-        if (layer != null && base != null) {
-            if (tool == Tool.ERASER) restore(layer.bitmap, base)
+        if (base != null) {
+            if (strokeDirect) strokeTarget?.let { restore(it, base) }
             base.recycle()
         }
         clearStrokeState()
@@ -393,6 +492,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         savedTool?.let { tool = it }
         savedTool = null
         strokeActive = false
+        strokeDirect = false
+        strokeMask = false
+        strokeTarget = null
         strokeLayer = null
         undoBase = null
         targetCanvas = null
@@ -411,8 +513,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         canRedo = redoStack.isNotEmpty()
     }
 
-    private fun pushUndo(layerId: String, bmp: Bitmap) {
-        undoStack.addLast(UndoEntry(layerId, bmp))
+    private fun pushUndo(layerId: String, bmp: Bitmap, isMask: Boolean = false) {
+        undoStack.addLast(UndoEntry(layerId, bmp, isMask))
         while (undoStack.size > maxUndo) undoStack.removeFirst().bitmap.recycle()
         redoStack.forEach { it.bitmap.recycle() }
         redoStack.clear()
@@ -427,11 +529,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         while (true) {
             val e = from.removeLastOrNull() ?: break
             val layer = doc?.layers?.firstOrNull { it.id == e.layerId }
-            if (layer == null) { e.bitmap.recycle(); continue }
-            val cur = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
-            restore(layer.bitmap, e.bitmap)
+            val target = if (e.isMask) layer?.mask else layer?.bitmap
+            if (layer == null || target == null) { e.bitmap.recycle(); continue }
+            val cur = target.copy(target.config ?: Bitmap.Config.ARGB_8888, false)
+            restore(target, e.bitmap)
             e.bitmap.recycle()
-            to.addLast(UndoEntry(layer.id, cur))
+            to.addLast(UndoEntry(layer.id, cur, e.isMask))
             break
         }
         refreshUndoFlags()
@@ -443,18 +546,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun tapTool(x: Float, y: Float) {
         val d = doc ?: return
-        if (playing || exporting || baking) return
+        if (playing || exporting || baking || floating != null) return
         when (tool) {
+            Tool.TEXT -> {
+                val l = d.layers.getOrNull(activeLayerIndex)
+                if (l == null || l.locked || !l.visible) { message = "Active layer is locked or hidden"; return }
+                if (maskEdit) { message = "Finish editing the mask first"; return }
+                textRequest = floatArrayOf(x, y)
+            }
             Tool.FILL -> {
                 val layer = d.layers.getOrNull(activeLayerIndex) ?: return
                 if (layer.locked || !layer.visible) { message = "Active layer is locked or hidden"; return }
+                if (maskEdit) { message = "Fill is not available while editing a mask"; return }
+                if (layer.alphaLock) { message = "Alpha lock is on: fill is disabled on this layer"; return }
                 val w = d.width; val h = d.height
                 val px = IntArray(w * h)
                 layer.bitmap.getPixels(px, 0, w, 0, 0, w, h)
                 val fill = (color and 0xFFFFFF) or ((opacity * 255f).roundToInt().coerceIn(1, 255) shl 24)
                 val base = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
                 if (PixelOps.floodFill(px, w, h, x.toInt(), y.toInt(), fill, 32)) {
-                    layer.bitmap.setPixels(px, 0, w, 0, 0, w, h)
+                    val sel = selection
+                    if (sel == null) {
+                        layer.bitmap.setPixels(px, 0, w, 0, 0, w, h)
+                    } else {
+                        val tmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        tmp.setPixels(px, 0, w, 0, 0, w, h)
+                        val lc = Canvas(layer.bitmap)
+                        lc.save()
+                        lc.clipPath(sel)
+                        lc.drawColor(0, PorterDuff.Mode.CLEAR)
+                        lc.drawBitmap(tmp, 0f, 0f, null)
+                        lc.restore()
+                        tmp.recycle()
+                    }
                     pushUndo(layer.id, base)
                     markDirty()
                     revision++
@@ -488,7 +612,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         markDirty()
     }
 
-    fun setActive(i: Int) { activeLayerIndex = i; layersTick++ }
+    fun setActive(i: Int) { activeLayerIndex = i; maskEdit = false; layersTick++ }
 
     fun addLayer() {
         val d = doc ?: return
@@ -540,8 +664,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (low.locked) { message = "The layer below is locked"; return }
         if (!up.visible) { message = "Show the layer before merging"; return }
         val base = low.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val tmp = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888)
+        val tc = Canvas(tmp)
+        tc.drawBitmap(up.bitmap, 0f, 0f, null)
+        up.mask?.let { m -> tc.drawBitmap(m, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }) }
         compPaint.alpha = (up.opacity * 255f).roundToInt().coerceIn(0, 255)
-        Canvas(low.bitmap).drawBitmap(up.bitmap, 0f, 0f, compPaint)
+        compPaint.xfermode = LayerRender.xfer(up.blend)
+        Canvas(low.bitmap).drawBitmap(tmp, 0f, 0f, compPaint)
+        compPaint.xfermode = null
+        tmp.recycle()
         pushUndo(low.id, base)
         d.layers.removeAt(i)
         activeLayerIndex = i - 1
@@ -604,20 +735,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 animFrames.getOrNull(boundFrame + k)?.let { drawOnion(c, it, 0xFF4ADE80.toInt(), onionOpacity * (1f - (k - 1) * 0.25f)) }
             }
         }
-        layerPaint.isFilterBitmap = viewScale < 2f
-        d.layers.forEach { l ->
-            if (!l.visible) return@forEach
-            val bmp: Bitmap? = if (isAnim && playing) animFrames.getOrNull(currentFrame)?.cels?.get(l.id) else l.bitmap
-            if (bmp == null) return@forEach
-            layerPaint.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
-            c.drawBitmap(bmp, 0f, 0f, layerPaint)
-            if (strokeActive && l === strokeLayer && tool != Tool.ERASER) {
+        val scratch = renderScratch ?: LayerRender.Scratch(d.width, d.height).also { renderScratch = it }
+        LayerRender.draw(c, d.layers, { l -> if (isAnim && playing) animFrames.getOrNull(currentFrame)?.cels?.get(l.id) else l.bitmap }, scratch, viewScale < 2f) { l ->
+            if (strokeActive && l === strokeLayer && !strokeDirect) {
                 strokeBitmap?.let {
                     layerPaint.alpha = (l.opacity * overlayAlpha() * 255f).roundToInt().coerceIn(0, 255)
+                    layerPaint.xfermode = LayerRender.xfer(l.blend)
                     c.drawBitmap(it, 0f, 0f, layerPaint)
+                    layerPaint.xfermode = null
                 }
             }
+            val fl = floating
+            if (fl != null && l === floatLayer) {
+                layerPaint.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
+                layerPaint.xfermode = LayerRender.xfer(l.blend)
+                layerPaint.isFilterBitmap = true
+                c.drawBitmap(fl, floatMatrix, layerPaint)
+                layerPaint.xfermode = null
+            }
         }
+        drawOverlays(c, viewScale, d)
     }
 
     // ---------- 2D animation ----------
@@ -641,6 +778,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun busy(): Boolean {
         if (playing || exporting || baking) { message = "Stop playback/export/baking first"; return true }
+        if (floating != null) { message = "Apply or cancel the transform first"; return true }
         return false
     }
 
@@ -813,13 +951,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val bg = if ((d.background ushr 24) == 0) (if (forceOpaque) Color.WHITE else 0) else d.background
         if ((bg ushr 24) != 0) c.drawColor(bg)
         c.scale(w / d.width.toFloat(), h / d.height.toFloat())
-        val p = Paint(Paint.FILTER_BITMAP_FLAG)
-        d.layers.forEach { l ->
-            if (!l.visible) return@forEach
-            val cel = f.cels[l.id] ?: return@forEach
-            p.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
-            c.drawBitmap(cel, 0f, 0f, p)
-        }
+        val scratch = LayerRender.Scratch(d.width, d.height)
+        LayerRender.draw(c, d.layers, { l -> f.cels[l.id] }, scratch, true)
+        scratch.recycle()
         return bmp
     }
 
@@ -1086,15 +1220,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = Canvas(bmp)
         c.drawColor(if ((d.background ushr 24) == 0) 0xFFE8E8EE.toInt() else d.background)
         c.scale(w / d.width.toFloat(), h / d.height.toFloat())
-        val p = Paint(Paint.FILTER_BITMAP_FLAG)
         val bound = i == boundFrame
-        for (l in d.layers.toList()) {
-            if (!l.visible) continue
-            val cel: Bitmap? = if (bound) (if (l.touched) l.bitmap else null) else f.cels[l.id]
-            if (cel == null || cel.isRecycled) continue
-            p.alpha = (l.opacity * 255f).roundToInt().coerceIn(0, 255)
-            try { c.drawBitmap(cel, 0f, 0f, p) } catch (_: Exception) {}
+        val scratch = LayerRender.Scratch(d.width, d.height)
+        try {
+            LayerRender.draw(c, d.layers.toList(), { l ->
+                val cel: Bitmap? = if (bound) (if (l.touched) l.bitmap else null) else f.cels[l.id]
+                if (cel == null || cel.isRecycled) null else cel
+            }, scratch, true)
+        } catch (_: Exception) {
         }
+        scratch.recycle()
         return bmp
     }
 
@@ -1286,5 +1421,306 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 message = "Live 3D preview failed: ${t.message}"
             }
         }
+    }
+
+    // ================= Phase 9: drawing tools =================
+
+    var symmetry by mutableIntStateOf(0); private set
+    var shapeFill by mutableStateOf(false)
+    var maskEdit by mutableStateOf(false); private set
+    var textRequest by mutableStateOf<FloatArray?>(null)
+    var floatingActive by mutableStateOf(false); private set
+    var hasSelection by mutableStateOf(false); private set
+    private var selection: Path? = null
+    private var lassoPath: Path? = null
+    private var selStartX = 0f
+    private var selStartY = 0f
+    private var floating: Bitmap? = null
+    private var floatBase: Bitmap? = null
+    private var floatLayer: PaintLayer? = null
+    private val floatMatrix = Matrix()
+    private var renderScratch: LayerRender.Scratch? = null
+    private val antsBlack = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF000000.toInt() }
+    private val antsWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFFFFFF.toInt() }
+    private val guidePaint = Paint().apply { color = 0xAA22D3EE.toInt() }
+
+    fun setSymmetry(v: Int) { symmetry = v; revision++ }
+
+    private fun drawOverlays(c: Canvas, scale: Float, d: PaintDocument) {
+        val s = 1f / max(scale, 0.01f)
+        selection?.let { p ->
+            antsBlack.strokeWidth = 2f * s
+            antsWhite.strokeWidth = 2f * s
+            antsWhite.pathEffect = DashPathEffect(floatArrayOf(8f * s, 8f * s), 0f)
+            c.drawPath(p, antsBlack)
+            c.drawPath(p, antsWhite)
+        }
+        if (symmetry != 0) {
+            guidePaint.strokeWidth = 1.5f * s
+            val w = d.width.toFloat()
+            val h = d.height.toFloat()
+            if (symmetry and 1 != 0) c.drawLine(w / 2f, 0f, w / 2f, h, guidePaint)
+            if (symmetry and 2 != 0) c.drawLine(0f, h / 2f, w, h / 2f, guidePaint)
+        }
+    }
+
+    // ----- layer properties -----
+
+    fun setBlend(i: Int, b: BlendMode) { doc?.layers?.getOrNull(i)?.blend = b; layersChanged() }
+
+    fun toggleClip(i: Int) {
+        val l = doc?.layers?.getOrNull(i) ?: return
+        if (i == 0) { message = "The bottom layer has nothing to clip to"; return }
+        l.clip = !l.clip
+        layersChanged()
+    }
+
+    fun toggleAlphaLock(i: Int) { doc?.layers?.getOrNull(i)?.let { it.alphaLock = !it.alphaLock }; layersChanged() }
+
+    fun addMask(i: Int) {
+        val d = doc ?: return
+        val l = d.layers.getOrNull(i) ?: return
+        if (isAnim) { message = "Layer masks are available in drawing projects (not in animations)"; return }
+        if (l.mask != null) return
+        val m = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ALPHA_8)
+        m.eraseColor(Color.BLACK)
+        l.mask = m
+        layersChanged()
+    }
+
+    fun toggleMaskEdit() {
+        val l = doc?.layers?.getOrNull(activeLayerIndex)
+        if (l?.mask == null) { message = "Add a mask to the active layer first"; return }
+        maskEdit = !maskEdit
+        layersTick++
+        revision++
+    }
+
+    fun invertMask(i: Int) {
+        val l = doc?.layers?.getOrNull(i) ?: return
+        val m = l.mask ?: return
+        pushUndo(l.id, m.copy(Bitmap.Config.ALPHA_8, false), true)
+        val buf = java.nio.ByteBuffer.allocate(m.byteCount)
+        m.copyPixelsToBuffer(buf)
+        val arr = buf.array()
+        for (k in arr.indices) arr[k] = (255 - (arr[k].toInt() and 0xFF)).toByte()
+        buf.rewind()
+        m.copyPixelsFromBuffer(buf)
+        layersChanged()
+    }
+
+    fun deleteMask(i: Int) {
+        val l = doc?.layers?.getOrNull(i) ?: return
+        l.mask = null
+        if (i == activeLayerIndex) maskEdit = false
+        layersChanged()
+    }
+
+    fun applyMask(i: Int) {
+        val l = doc?.layers?.getOrNull(i) ?: return
+        val m = l.mask ?: return
+        if (l.locked) { message = "Layer is locked"; return }
+        pushUndo(l.id, l.bitmap.copy(Bitmap.Config.ARGB_8888, false))
+        Canvas(l.bitmap).drawBitmap(m, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        l.mask = null
+        if (i == activeLayerIndex) maskEdit = false
+        layersChanged()
+    }
+
+    // ----- selection -----
+
+    fun selBegin(x: Float, y: Float) {
+        selStartX = x
+        selStartY = y
+        selection = null
+        hasSelection = false
+        lassoPath = if (tool == Tool.LASSO) Path().apply { moveTo(x, y) } else null
+        revision++
+    }
+
+    fun selMove(x: Float, y: Float) {
+        val p = Path()
+        when (tool) {
+            Tool.SEL_RECT -> p.addRect(minOf(selStartX, x), minOf(selStartY, y), maxOf(selStartX, x), maxOf(selStartY, y), Path.Direction.CW)
+            Tool.SEL_ELLIPSE -> p.addOval(RectF(minOf(selStartX, x), minOf(selStartY, y), maxOf(selStartX, x), maxOf(selStartY, y)), Path.Direction.CW)
+            Tool.LASSO -> {
+                val lp = lassoPath ?: return
+                lp.lineTo(x, y)
+                p.addPath(lp)
+                p.close()
+            }
+            else -> return
+        }
+        selection = p
+        revision++
+    }
+
+    fun selEnd() {
+        val p = selection
+        if (p == null) { hasSelection = false; return }
+        val b = RectF()
+        p.computeBounds(b, true)
+        if (b.width() < 3f && b.height() < 3f) {
+            selection = null
+            hasSelection = false
+        } else {
+            hasSelection = true
+        }
+        lassoPath = null
+        revision++
+    }
+
+    fun deselect() { selection = null; hasSelection = false; revision++ }
+
+    fun invertSelection() {
+        val s = selection ?: run { message = "Make a selection first"; return }
+        s.toggleInverseFillType()
+        revision++
+    }
+
+    private fun editableLayer(): PaintLayer? {
+        val d = doc ?: return null
+        if (busy() || strokeActive) return null
+        val l = d.layers.getOrNull(activeLayerIndex) ?: return null
+        if (l.locked || !l.visible) { message = "Active layer is locked or hidden"; return null }
+        if (maskEdit) { message = "Finish editing the mask first"; return null }
+        return l
+    }
+
+    fun clearSelectionContent() {
+        val l = editableLayer() ?: return
+        if (l.alphaLock) { message = "Alpha lock is on"; return }
+        pushUndo(l.id, l.bitmap.copy(Bitmap.Config.ARGB_8888, false))
+        val c = Canvas(l.bitmap)
+        selection?.let { c.clipPath(it) }
+        c.drawColor(0, PorterDuff.Mode.CLEAR)
+        markDirty()
+        revision++
+    }
+
+    fun fillSelection() {
+        val l = editableLayer() ?: return
+        pushUndo(l.id, l.bitmap.copy(Bitmap.Config.ARGB_8888, false))
+        val c = Canvas(l.bitmap)
+        selection?.let { c.clipPath(it) }
+        val col = (color and 0xFFFFFF) or ((opacity * 255f).roundToInt().coerceIn(1, 255) shl 24)
+        c.drawColor(col, if (l.alphaLock) PorterDuff.Mode.SRC_ATOP else PorterDuff.Mode.SRC_OVER)
+        markDirty()
+        revision++
+    }
+
+    // ----- floating transform of selection (or of the whole layer) -----
+
+    fun liftSelection(copy: Boolean) {
+        val d = doc ?: return
+        val l = editableLayer() ?: return
+        if (l.alphaLock) { message = "Turn alpha lock off to transform"; return }
+        val sel = selection
+        val r = RectF(0f, 0f, d.width.toFloat(), d.height.toFloat())
+        if (sel != null && !sel.isInverseFillType) {
+            val b = RectF()
+            sel.computeBounds(b, true)
+            if (!b.intersect(r)) { message = "The selection is outside the canvas"; return }
+            r.set(b)
+        }
+        val left = kotlin.math.floor(r.left).toInt()
+        val top = kotlin.math.floor(r.top).toInt()
+        val bw = kotlin.math.ceil(r.right).toInt() - left
+        val bh = kotlin.math.ceil(r.bottom).toInt() - top
+        if (bw <= 0 || bh <= 0) return
+        val fl = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(fl)
+        c.translate(-left.toFloat(), -top.toFloat())
+        if (sel != null) c.clipPath(sel)
+        c.drawBitmap(l.bitmap, 0f, 0f, null)
+        floatBase = l.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        if (!copy) {
+            val lc = Canvas(l.bitmap)
+            if (sel != null) lc.clipPath(sel)
+            lc.drawColor(0, PorterDuff.Mode.CLEAR)
+        }
+        floating = fl
+        floatLayer = l
+        floatMatrix.reset()
+        floatMatrix.postTranslate(left.toFloat(), top.toFloat())
+        l.touched = true
+        floatingActive = true
+        revision++
+    }
+
+    fun floatGesture(zoom: Float, rotDeg: Float, dx: Float, dy: Float, cx: Float, cy: Float) {
+        if (floating == null) return
+        if (zoom != 1f) floatMatrix.postScale(zoom, zoom, cx, cy)
+        if (rotDeg != 0f) floatMatrix.postRotate(rotDeg, cx, cy)
+        floatMatrix.postTranslate(dx, dy)
+        revision++
+    }
+
+    fun floatFlip(horizontal: Boolean) {
+        val fl = floating ?: return
+        val r = RectF(0f, 0f, fl.width.toFloat(), fl.height.toFloat())
+        floatMatrix.mapRect(r)
+        if (horizontal) floatMatrix.postScale(-1f, 1f, r.centerX(), r.centerY()) else floatMatrix.postScale(1f, -1f, r.centerX(), r.centerY())
+        revision++
+    }
+
+    private fun endFloating() {
+        floating = null
+        floatBase = null
+        floatLayer = null
+        floatingActive = false
+    }
+
+    fun floatApply() {
+        val fl = floating ?: return
+        val l = floatLayer ?: return
+        val base = floatBase ?: return
+        Canvas(l.bitmap).drawBitmap(fl, floatMatrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        pushUndo(l.id, base)
+        endFloating()
+        fl.recycle()
+        selection = null
+        hasSelection = false
+        markDirty()
+        revision++
+    }
+
+    fun floatCancel() {
+        val fl = floating ?: return
+        val l = floatLayer
+        val base = floatBase
+        if (l != null && base != null) {
+            restore(l.bitmap, base)
+            base.recycle()
+        }
+        endFloating()
+        fl.recycle()
+        revision++
+    }
+
+    // ----- text tool -----
+
+    fun cancelText() { textRequest = null }
+
+    fun commitText(text: String) {
+        val req = textRequest ?: return
+        textRequest = null
+        if (text.isBlank()) return
+        val l = editableLayer() ?: return
+        pushUndo(l.id, l.bitmap.copy(Bitmap.Config.ARGB_8888, false))
+        val c = Canvas(l.bitmap)
+        selection?.let { c.clipPath(it) }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = color
+        p.alpha = (opacity * 255f).roundToInt().coerceIn(1, 255)
+        p.textSize = max(8f, size * 2f)
+        if (l.alphaLock) p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+        var y = req[1]
+        for (line in text.split("\n")) {
+            c.drawText(line, req[0], y, p)
+            y += p.textSize * 1.2f
+        }
+        markDirty()
+        revision++
     }
 }

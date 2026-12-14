@@ -24,7 +24,7 @@ fun MeshPanel(vm: Scene3DViewModel) {
     Column {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(MeshSel.values().toList()) { s ->
-                FilterChip(selected = vm.meshSelMode == s, onClick = { vm.changeMeshSelMode(s) }, label = { Text(s.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                FilterChip(selected = vm.meshSelMode == s, onClick = { vm.setMeshSelMode(s) }, label = { Text(s.name.lowercase().replaceFirstChar { it.uppercase() }) })
             }
             item { FilterChip(selected = vm.meshAdditive, onClick = { vm.meshAdditive = !vm.meshAdditive }, label = { Text("Multi-select") }) }
             items(listOf(TransformMode.ORBIT, TransformMode.MOVE)) { t ->

@@ -3,9 +3,11 @@ package com.fatih.fatixpaint.data
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import com.fatih.fatixpaint.core.AnimInfo
 import com.fatih.fatixpaint.core.AudioClip
+import com.fatih.fatixpaint.core.BlendMode
 import com.fatih.fatixpaint.core.Frame
 import com.fatih.fatixpaint.core.HybridInfo
 import com.fatih.fatixpaint.core.PaintDocument
@@ -29,7 +31,7 @@ import java.util.zip.ZipOutputStream
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 5
+    const val VERSION = 6
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
@@ -79,11 +81,13 @@ object ProjectFormat {
         for (l in doc.layers) {
             val lj = JSONObject().put("id", l.id).put("name", l.name).put("visible", l.visible)
                 .put("opacity", l.opacity.toDouble()).put("locked", l.locked)
+                .put("blend", l.blend.name).put("clip", l.clip).put("alphaLock", l.alphaLock)
             if (anim == null) lj.put("file", "layers/${l.id}.png")
+            if (anim == null && l.mask != null) lj.put("mask", "layers/${l.id}.mask.png")
             layersJson.put(lj)
         }
         val m = JSONObject()
-            .put("formatVersion", if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
+            .put("formatVersion", if (doc.layers.any { it.usesAdvancedFlags }) 6 else if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
             .put("id", meta.id).put("name", meta.name).put("type", meta.type)
             .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
             .put("width", doc.width).put("height", doc.height)
@@ -131,6 +135,14 @@ object ProjectFormat {
                 zip.putNextEntry(ZipEntry("layers/${l.id}.png"))
                 if (!l.bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for ${l.name}")
                 zip.closeEntry()
+                l.mask?.let { mk ->
+                    val mb = Bitmap.createBitmap(mk.width, mk.height, Bitmap.Config.ARGB_8888)
+                    Canvas(mb).drawBitmap(mk, 0f, 0f, Paint().apply { color = 0xFFFFFFFF.toInt() })
+                    zip.putNextEntry(ZipEntry("layers/${l.id}.mask.png"))
+                    mb.compress(Bitmap.CompressFormat.PNG, 100, zip)
+                    zip.closeEntry()
+                    mb.recycle()
+                }
             }
         } else {
             for (f in anim.frames) for (l in doc.layers) {
@@ -230,8 +242,20 @@ object ProjectFormat {
                     id = lj.getString("id"), name = lj.getString("name"), bitmap = bmp,
                     visible = lj.optBoolean("visible", true),
                     opacity = lj.optDouble("opacity", 1.0).toFloat(),
-                    locked = lj.optBoolean("locked", false)
-                )
+                    locked = lj.optBoolean("locked", false),
+                    blend = try { BlendMode.valueOf(lj.optString("blend", "NORMAL")) } catch (_: Exception) { BlendMode.NORMAL },
+                    clip = lj.optBoolean("clip", false),
+                    alphaLock = lj.optBoolean("alphaLock", false)
+                ).also { pl ->
+                    val mf = lj.optString("mask", "")
+                    if (mf.isNotEmpty()) {
+                        val mbytes = entries[mf] ?: throw IOException("Layer mask data missing: ${pl.name}")
+                        val mb = decode(mbytes, w, h, "mask of ${pl.name}")
+                        val a8 = mb.extractAlpha().copy(Bitmap.Config.ALPHA_8, true)
+                        mb.recycle()
+                        pl.mask = a8
+                    }
+                }
             )
         }
         if (layers.isEmpty()) throw IOException("Project has no layers")

@@ -283,7 +283,7 @@ fun DashboardScreen(onOpen: (String) -> Unit, vm: DashboardViewModel = viewModel
                     Text("Storage used by projects: ${"%.1f".format(used / 1048576.0)} MB", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { showSettings = false; backupLauncher.launch("FatiXPaint-backup.zip") }, Modifier.fillMaxWidth()) { Text("Backup all projects…") }
                     OutlinedButton(onClick = { showSettings = false; restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }, Modifier.fillMaxWidth()) { Text("Restore from backup…") }
-                    Text("Fati-X Paint 1.2.0 by Fatih.", style = MaterialTheme.typography.bodySmall)
+                    Text("Fati-X Paint 1.3.0 by Fatih.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Close") } }

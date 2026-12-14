@@ -201,7 +201,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 vm,
                 onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
                 onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
-                onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) }
+                onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },
+                onRemoveBackground = { vm.removeBackgroundImage() }
             )
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

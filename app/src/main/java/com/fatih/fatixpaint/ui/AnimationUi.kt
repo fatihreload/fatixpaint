@@ -55,8 +55,10 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
+    @Suppress("UNUSED_VARIABLE") val revision = vm.revision
+    val hasBackgroundImage = vm.doc?.backgroundBitmap != null
     val frames = vm.animFrames
     var showOnion by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
@@ -127,7 +129,8 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
                 TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
             OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
-            OutlinedButton(onClick = onPickBackground) { Text("Background") }
+            OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
+            if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }
         if (a != null) {
             LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }

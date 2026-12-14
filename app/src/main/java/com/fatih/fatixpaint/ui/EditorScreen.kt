@@ -117,6 +117,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showBrush by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showHybrid by remember { mutableStateOf(false) }
+    var showGuides by remember { mutableStateOf(false) }
     var show3D by remember { mutableStateOf(false) }
     var embSession by remember { mutableStateOf(0) }
     var pendingOpts by remember { mutableStateOf<ExportOpts?>(null) }
@@ -178,6 +179,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 actions = {
                     TextButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
                     TextButton(onClick = { vm.redo() }, enabled = vm.canRedo) { Text("Redo") }
+                    TextButton(onClick = { showGuides = !showGuides }) { Text(if (showGuides) "Guides: ON" else "Guides") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -196,7 +198,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm) }
+            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
                 onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
@@ -288,7 +290,7 @@ internal fun LabeledSlider(label: String, value: Float, min: Float, max: Float, 
 }
 
 @Composable
-private fun PaintCanvas(vm: EditorViewModel) {
+private fun PaintCanvas(vm: EditorViewModel, showGuides: Boolean) {
     val doc = vm.doc ?: return
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -383,6 +385,32 @@ private fun PaintCanvas(vm: EditorViewModel) {
             nc.scale(scale, scale)
             vm.renderTo(nc, scale)
             nc.restore()
+        }
+        if (showGuides) {
+            val left = offset.x
+            val top = offset.y
+            val right = left + doc.width * scale
+            val bottom = top + doc.height * scale
+            val guide = Color(0xFF42D6D0).copy(alpha = 0.62f)
+            val centerGuide = Color(0xFFFFC36B).copy(alpha = 0.82f)
+            val sw = 1.dp.toPx()
+            // Canvas boundary
+            drawLine(guide, Offset(left, top), Offset(right, top), sw)
+            drawLine(guide, Offset(right, top), Offset(right, bottom), sw)
+            drawLine(guide, Offset(right, bottom), Offset(left, bottom), sw)
+            drawLine(guide, Offset(left, bottom), Offset(left, top), sw)
+            // Rule-of-thirds guides
+            for (i in 1..2) {
+                val x = left + doc.width * scale * i / 3f
+                val y = top + doc.height * scale * i / 3f
+                drawLine(guide, Offset(x, top), Offset(x, bottom), sw)
+                drawLine(guide, Offset(left, y), Offset(right, y), sw)
+            }
+            // Center crosshair is slightly stronger for alignment.
+            val cx = (left + right) / 2f
+            val cy = (top + bottom) / 2f
+            drawLine(centerGuide, Offset(cx, top), Offset(cx, bottom), 1.4.dp.toPx())
+            drawLine(centerGuide, Offset(left, cy), Offset(right, cy), 1.4.dp.toPx())
         }
     }
 }

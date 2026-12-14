@@ -145,12 +145,15 @@ class PaintDocument(
     val height: Int,
     var background: Int,
     val layers: MutableList<PaintLayer>,
-    var activeLayer: Int = 0
+    var activeLayer: Int = 0,
+    var backgroundBitmap: Bitmap? = null
 ) {
     fun snapshot(): PaintDocument =
-        PaintDocument(width, height, background, layers.map { it.deepCopy() }.toMutableList(), activeLayer)
+        PaintDocument(width, height, background, layers.map { it.deepCopy() }.toMutableList(), activeLayer, backgroundBitmap?.copy(Bitmap.Config.ARGB_8888, true))
 
     fun recycle() {
+        backgroundBitmap?.let { if (!it.isRecycled) it.recycle() }
+        backgroundBitmap = null
         layers.forEach {
             if (!it.bitmap.isRecycled) it.bitmap.recycle()
             it.mask?.let { m -> if (!m.isRecycled) m.recycle() }
@@ -161,7 +164,10 @@ class PaintDocument(
     fun compose(withBackground: Boolean = true): Bitmap {
         val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        if (withBackground && (background ushr 24) != 0) c.drawColor(background)
+        if (withBackground) {
+            if ((background ushr 24) != 0) c.drawColor(background)
+            backgroundBitmap?.takeUnless { it.isRecycled }?.let { c.drawBitmap(it, null, android.graphics.RectF(0f, 0f, width.toFloat(), height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG)) }
+        }
         val scratch = LayerRender.Scratch(width, height)
         LayerRender.draw(c, layers, { it.bitmap }, scratch, true)
         scratch.recycle()

@@ -55,7 +55,7 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     val frames = vm.animFrames
     var showOnion by remember { mutableStateOf(false) }
@@ -112,6 +112,8 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit) {
             TextButton(onClick = { vm.moveFrame(1) }) { Text("Move ▶") }
             TextButton(onClick = { vm.changeHold(-1) }) { Text("Hold −") }
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
+            OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
+            OutlinedButton(onClick = onPickBackground) { Text("Background image") }
         }
         val a = vm.audio
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

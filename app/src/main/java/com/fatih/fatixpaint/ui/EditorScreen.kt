@@ -134,6 +134,12 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importAudio(uri)
     }
+    val frameImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importImageSequence(listOf(uri))
+    }
+    val backgroundImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importBackgroundImage(uri)
+    }
     val gifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/gif")) { uri ->
         val o = pendingOpts
         if (uri != null && o != null) vm.exportAnimation(uri, o)
@@ -178,6 +184,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                             DropdownMenuItem(text = { Text(if (vm.saving) "Saving…" else "Save now") }, onClick = { menu = false; vm.save() })
                             DropdownMenuItem(text = { Text("Fit canvas to screen") }, onClick = { menu = false; vm.fitTick++ })
                             DropdownMenuItem(text = { Text("Export PNG") }, onClick = { menu = false; exportLauncher.launch("${vm.projectName}.png") })
+                            DropdownMenuItem(text = { Text(if (vm.doc?.backgroundBitmap != null) "Replace background image…" else "Add background image…") }, onClick = { menu = false; backgroundImagePicker.launch(arrayOf("image/*")) })
+                            if (vm.doc?.backgroundBitmap != null) DropdownMenuItem(text = { Text("Remove background image") }, onClick = { menu = false; vm.removeBackgroundImage() })
                             if (vm.isHybrid) DropdownMenuItem(text = { Text("3D scene / bake…") }, onClick = { menu = false; vm.stopPlay(); showHybrid = true })
                             if (vm.isAnim) DropdownMenuItem(text = { Text("Import image sequence…") }, onClick = { menu = false; vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) })
                             if (vm.isAnim) DropdownMenuItem(text = { Text("Export animation (MP4/GIF/PNG, with audio)") }, onClick = { menu = false; vm.stopPlay(); showExport = true })
@@ -189,7 +197,12 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm) }
-            if (vm.isAnim) AnimTimeline(vm) { audioPicker.launch(arrayOf("audio/*")) }
+            if (vm.isAnim) AnimTimeline(
+                vm,
+                onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
+                onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) }
+            )
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(Tool.values().toList()) { t ->

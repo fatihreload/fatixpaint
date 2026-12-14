@@ -712,12 +712,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val d = doc ?: return
         val w = d.width.toFloat()
         val h = d.height.toFloat()
-        if ((d.background ushr 24) == 0) {
-            c.drawRect(0f, 0f, w, h, checkerPaint)
-        } else {
-            fillPaint.color = d.background
-            c.drawRect(0f, 0f, w, h, fillPaint)
-        }
+        if ((d.background ushr 24) == 0) c.drawRect(0f, 0f, w, h, checkerPaint)
+        else { fillPaint.color = d.background; c.drawRect(0f, 0f, w, h, fillPaint) }
+        d.backgroundBitmap?.takeUnless { it.isRecycled }?.let { c.drawBitmap(it, null, RectF(0f, 0f, w, h), Paint(Paint.FILTER_BITMAP_FLAG)) }
         if (livePreview && !playing) {
             liveBitmap?.let { lb ->
                 if (!lb.isRecycled) {
@@ -948,9 +945,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun renderFrame(d: PaintDocument, f: Frame, w: Int, h: Int, forceOpaque: Boolean): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val bg = if ((d.background ushr 24) == 0) (if (forceOpaque) Color.WHITE else 0) else d.background
+        val bg = if ((d.background ushr 24) == 0) (if (forceOpaque && d.backgroundBitmap == null) Color.WHITE else 0) else d.background
         if ((bg ushr 24) != 0) c.drawColor(bg)
         c.scale(w / d.width.toFloat(), h / d.height.toFloat())
+        d.backgroundBitmap?.takeUnless { it.isRecycled }?.let { c.drawBitmap(it, null, RectF(0f, 0f, d.width.toFloat(), d.height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG)) }
         val scratch = LayerRender.Scratch(d.width, d.height)
         LayerRender.draw(c, d.layers, { l -> f.cels[l.id] }, scratch, true)
         scratch.recycle()
@@ -1007,7 +1005,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     } else if (!mp4) {
                         val delays = IntArray(frames.size) { (frames[it].hold * 100f / fpsNow).roundToInt() }
-                        GifExporter.export(tmp, tw, th, (d.background ushr 24) == 0, delays, render, { exportProgress = it }, { !isActive })
+                        GifExporter.export(tmp, tw, th, (d.background ushr 24) == 0 && d.backgroundBitmap == null, delays, render, { exportProgress = it }, { !isActive })
                     } else {
                         val seq = ArrayList<Int>()
                         frames.forEachIndexed { i, f -> repeat(f.hold) { seq.add(i) } }
@@ -1115,6 +1113,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Imports a picture as the project-wide background, fitted inside the canvas. */
+    fun importBackgroundImage(uri: Uri) {
+        val d = doc ?: return
+        if (busy()) return
+        val cr = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Invalid image")
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= d.width && bounds.outHeight / (sample * 2) >= d.height) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val src = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: throw IOException("Cannot read image")
+                    val out = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888)
+                    val scale = minOf(d.width.toFloat() / src.width, d.height.toFloat() / src.height)
+                    val dw = src.width * scale; val dh = src.height * scale
+                    Canvas(out).drawBitmap(src, null, RectF((d.width-dw)/2f, (d.height-dh)/2f, (d.width+dw)/2f, (d.height+dh)/2f), Paint(Paint.FILTER_BITMAP_FLAG))
+                    src.recycle()
+                    out
+                }
+                d.backgroundBitmap?.let { if (!it.isRecycled) it.recycle() }
+                d.backgroundBitmap = bitmap
+                revision++; thumbEpoch++; markDirty(false)
+                message = "Background image added"
+            } catch (t: Throwable) { error = "Background import failed: ${t.message}" }
+        }
+    }
+
+    fun removeBackgroundImage() {
+        val d = doc ?: return
+        d.backgroundBitmap?.let { if (!it.isRecycled) it.recycle() }
+        d.backgroundBitmap = null
+        revision++; thumbEpoch++; markDirty(false)
+        message = "Background image removed"
+    }
+
     /** Imports images as consecutive frames on the active track, starting at the current frame. */
     fun importImageSequence(uris: List<Uri>) {
         val d = doc ?: return
@@ -1220,6 +1256,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = Canvas(bmp)
         c.drawColor(if ((d.background ushr 24) == 0) 0xFFE8E8EE.toInt() else d.background)
         c.scale(w / d.width.toFloat(), h / d.height.toFloat())
+        d.backgroundBitmap?.takeUnless { it.isRecycled }?.let { c.drawBitmap(it, null, RectF(0f, 0f, d.width.toFloat(), d.height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG)) }
         val bound = i == boundFrame
         val scratch = LayerRender.Scratch(d.width, d.height)
         try {

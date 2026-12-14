@@ -31,7 +31,7 @@ import java.util.zip.ZipOutputStream
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 6
+    const val VERSION = 7
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
@@ -87,12 +87,13 @@ object ProjectFormat {
             layersJson.put(lj)
         }
         val m = JSONObject()
-            .put("formatVersion", if (doc.layers.any { it.usesAdvancedFlags }) 6 else if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
+            .put("formatVersion", if (doc.backgroundBitmap != null) 7 else if (doc.layers.any { it.usesAdvancedFlags }) 6 else if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
             .put("id", meta.id).put("name", meta.name).put("type", meta.type)
             .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
             .put("width", doc.width).put("height", doc.height)
             .put("background", doc.background).put("activeLayer", doc.activeLayer)
             .put("layers", layersJson)
+        if (doc.backgroundBitmap != null) m.put("backgroundImage", "background/image.png")
         if (anim != null) {
             val fa = JSONArray()
             for (f in anim.frames) {
@@ -125,6 +126,11 @@ object ProjectFormat {
         zip.putNextEntry(ZipEntry(MANIFEST))
         zip.write(m.toString().toByteArray(Charsets.UTF_8))
         zip.closeEntry()
+        doc.backgroundBitmap?.let { bg ->
+            zip.putNextEntry(ZipEntry("background/image.png"))
+            if (!bg.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for background image")
+            zip.closeEntry()
+        }
         for ((tid, tb) in textures) {
             zip.putNextEntry(ZipEntry("textures/$tid.png"))
             if (!tb.compress(Bitmap.CompressFormat.PNG, 100, zip)) throw IOException("PNG encode failed for a texture")
@@ -259,7 +265,12 @@ object ProjectFormat {
             )
         }
         if (layers.isEmpty()) throw IOException("Project has no layers")
-        val doc = PaintDocument(w, h, m.optInt("background", Color.WHITE), layers, m.optInt("activeLayer", 0).coerceIn(0, layers.size - 1))
+        val bgName = m.optString("backgroundImage", "")
+        val bgBitmap = if (bgName.isNotEmpty()) {
+            val bytes = entries[bgName] ?: throw IOException("Background image data missing")
+            decode(bytes, w, h, "background image")
+        } else null
+        val doc = PaintDocument(w, h, m.optInt("background", Color.WHITE), layers, m.optInt("activeLayer", 0).coerceIn(0, layers.size - 1), bgBitmap)
         val meta = Meta(m.optString("id"), m.optString("name", "Untitled"), m.optString("type", "Drawing"),
             m.optLong("createdAt"), m.optLong("modifiedAt"))
         var anim: AnimInfo? = null

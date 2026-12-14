@@ -1444,7 +1444,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val antsWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFFFFFF.toInt() }
     private val guidePaint = Paint().apply { color = 0xAA22D3EE.toInt() }
 
-    fun setSymmetry(v: Int) { symmetry = v; revision++ }
+    fun changeSymmetry(v: Int) { symmetry = v; revision++ }
 
     private fun drawOverlays(c: Canvas, scale: Float, d: PaintDocument) {
         val s = 1f / max(scale, 0.01f)

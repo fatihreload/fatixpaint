@@ -32,7 +32,7 @@ fun ToolOptions(vm: EditorViewModel) {
         ) {
             Text("Symmetry", style = MaterialTheme.typography.labelMedium)
             listOf(0 to "Off", 1 to "↔", 2 to "↕", 3 to "✛").forEach { (v, l) ->
-                FilterChip(selected = vm.symmetry == v, onClick = { vm.setSymmetry(v) }, label = { Text(l) })
+                FilterChip(selected = vm.symmetry == v, onClick = { vm.changeSymmetry(v) }, label = { Text(l) })
             }
             if (vm.tool == Tool.RECT || vm.tool == Tool.ELLIPSE) {
                 FilterChip(selected = vm.shapeFill, onClick = { vm.shapeFill = !vm.shapeFill }, label = { Text("Filled") })

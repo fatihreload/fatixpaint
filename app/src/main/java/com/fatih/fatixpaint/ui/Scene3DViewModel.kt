@@ -338,7 +338,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
     fun selectedBone(): Bone? = scene?.bones?.firstOrNull { it.id == selectedBoneId }
     val animateMode: Boolean get() = scene?.useClip == true
 
-    fun setWorkspace(w: Workspace) {
+    fun changeWorkspace(w: Workspace) {
         stopPlay()
         workspace = w
         mode = TransformMode.ORBIT
@@ -701,7 +701,7 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         clearSel()
         meshUndo.clear()
         canMeshUndo = false
-        setWorkspace(Workspace.MESH)
+        changeWorkspace(Workspace.MESH)
         publishView()
         if (o.mesh?.skin != null) message = "This mesh is skinned: vertex moves keep weights, topology edits clear them."
     }
@@ -710,10 +710,10 @@ class Scene3DViewModel(app: Application) : AndroidViewModel(app) {
         meshObjId = null
         editView = null
         clearSel()
-        setWorkspace(Workspace.MODEL)
+        changeWorkspace(Workspace.MODEL)
     }
 
-    fun setMeshSelMode(m: MeshSel) {
+    fun changeMeshSelMode(m: MeshSel) {
         meshSelMode = m
         clearSel()
         publishView()

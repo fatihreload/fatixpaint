@@ -149,8 +149,8 @@ fun Scene3DScreen(projectId: String, session: Int, onExit: () -> Unit, embedded:
             Box(Modifier.weight(1f).fillMaxWidth()) { GlViewport(vm) }
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
                 if (vm.workspace != Workspace.MESH) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = vm.workspace == Workspace.MODEL, onClick = { vm.setWorkspace(Workspace.MODEL) }, label = { Text("Model") })
-                    FilterChip(selected = vm.workspace == Workspace.RIG, onClick = { vm.setWorkspace(Workspace.RIG) }, label = { Text("Rig & Animate") })
+                    FilterChip(selected = vm.workspace == Workspace.MODEL, onClick = { vm.changeWorkspace(Workspace.MODEL) }, label = { Text("Model") })
+                    FilterChip(selected = vm.workspace == Workspace.RIG, onClick = { vm.changeWorkspace(Workspace.RIG) }, label = { Text("Rig & Animate") })
                 }
                 if (vm.workspace == Workspace.RIG) {
                     RigPanel(vm)

@@ -319,7 +319,7 @@ private fun PaintCanvas(vm: EditorViewModel) {
                     if (selTool) vm.selBegin(p0.x, p0.y)
                     if (tool.paints) {
                         // stylus eraser end or barrel button = temporary eraser
-                        val erase = down.type == PointerType.Eraser || currentEvent.buttons.isSecondaryPressed
+                        val erase = down.type == PointerType.Eraser
                         drawing = vm.beginStroke(p0.x, p0.y, pressure(down), erase)
                     }
                     do {

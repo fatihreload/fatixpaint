@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.fatih.fatixpaint.core.Tool
 
 @Composable
-fun ToolOptions(vm: EditorViewModel) {
+fun ToolOptions(vm: EditorViewModel, showSelection: Boolean = true) {
     Column {
         Row(
             Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
@@ -39,7 +39,7 @@ fun ToolOptions(vm: EditorViewModel) {
             }
             if (vm.maskEdit) Text("Editing mask: brush reveals, eraser hides", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
         }
-        if (vm.tool.isSelect || vm.hasSelection || vm.floatingActive) SelectionBar(vm)
+        if (showSelection && (vm.tool.isSelect || vm.hasSelection || vm.floatingActive)) SelectionBar(vm)
     }
 }
 

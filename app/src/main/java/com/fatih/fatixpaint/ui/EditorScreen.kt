@@ -115,9 +115,10 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showLayers by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
+    var activeToolGroup by remember { mutableStateOf("Draw") }
+    var showCanvasGuides by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showHybrid by remember { mutableStateOf(false) }
-    var showGuides by remember { mutableStateOf(false) }
     var show3D by remember { mutableStateOf(false) }
     var embSession by remember { mutableStateOf(0) }
     var pendingOpts by remember { mutableStateOf<ExportOpts?>(null) }
@@ -179,7 +180,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 actions = {
                     TextButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
                     TextButton(onClick = { vm.redo() }, enabled = vm.canRedo) { Text("Redo") }
-                    TextButton(onClick = { showGuides = !showGuides }) { Text(if (showGuides) "Guides: ON" else "Guides") }
+                    TextButton(onClick = { showCanvasGuides = !showCanvasGuides }) { Text(if (showCanvasGuides) "Guides · On" else "Guides") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -198,7 +199,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showGuides) }
+            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showCanvasGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
                 onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
@@ -211,29 +212,60 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 Modifier.fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
-                Text("TOOLS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(start = 4.dp, bottom = 5.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    items(Tool.values().toList()) { t ->
-                        FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
+                // Compact category rail: only the selected tool group's controls are composed.
+                val groups = listOf("Draw", "Shapes", "Select", "Fill & Text", "Color", "Layers")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    groups.forEach { group ->
+                        FilterChip(selected = activeToolGroup == group, onClick = { activeToolGroup = group }, label = { Text(group) })
                     }
                 }
-                ToolOptions(vm)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(44.dp).background(Color(vm.color), CircleShape)
-                            .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                            .clickable { showColor = true }
-                    )
-                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                when (activeToolGroup) {
+                    "Draw" -> {
+                        ToolGroupRow(vm, listOf(Tool.PENCIL, Tool.PEN, Tool.BRUSH, Tool.AIRBRUSH, Tool.MARKER, Tool.ERASER))
+                        ToolOptions(vm, showSelection = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(36.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                                LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                            }
+                        }
+                    }
+                    "Shapes" -> {
+                        ToolGroupRow(vm, listOf(Tool.LINE, Tool.RECT, Tool.ELLIPSE))
+                        ToolOptions(vm, showSelection = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(36.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                                LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                            }
+                        }
+                    }
+                    "Select" -> {
+                        ToolGroupRow(vm, listOf(Tool.SEL_RECT, Tool.SEL_ELLIPSE, Tool.LASSO))
+                        ToolOptions(vm, showSelection = true)
+                    }
+                    "Fill & Text" -> {
+                        ToolGroupRow(vm, listOf(Tool.FILL, Tool.PICKER, Tool.TEXT))
+                        Text("Tap the canvas to use the selected tool.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    "Color" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(42.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            OutlinedButton(onClick = { showColor = true }) { Text("Choose colour") }
+                            Text("Opacity ${(vm.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                        }
                         LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showLayers = true }, shape = RoundedCornerShape(16.dp)) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
-                    OutlinedButton(onClick = { showBrush = true }, shape = RoundedCornerShape(16.dp)) { Text("Brush settings") }
+                    "Layers" -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { showLayers = true }) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
+                            OutlinedButton(onClick = { showBrush = true }) { Text("Brush settings") }
+                        }
+                    }
                 }
             }
         }
@@ -277,6 +309,15 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     if (vm.baking) BakeProgressDialog(vm)
     if (showHybrid) {
         HybridDialog(vm, onEdit3D = { showHybrid = false; embSession++; show3D = true }) { showHybrid = false }
+    }
+}
+
+@Composable
+private fun ToolGroupRow(vm: EditorViewModel, tools: List<Tool>) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(tools) { tool ->
+            FilterChip(selected = vm.tool == tool, onClick = { vm.tool = tool }, label = { Text(tool.label) })
+        }
     }
 }
 
@@ -384,33 +425,27 @@ private fun PaintCanvas(vm: EditorViewModel, showGuides: Boolean) {
             nc.translate(offset.x, offset.y)
             nc.scale(scale, scale)
             vm.renderTo(nc, scale)
-            nc.restore()
-        }
-        if (showGuides) {
-            val left = offset.x
-            val top = offset.y
-            val right = left + doc.width * scale
-            val bottom = top + doc.height * scale
-            val guide = Color(0xFF42D6D0).copy(alpha = 0.62f)
-            val centerGuide = Color(0xFFFFC36B).copy(alpha = 0.82f)
-            val sw = 1.dp.toPx()
-            // Canvas boundary
-            drawLine(guide, Offset(left, top), Offset(right, top), sw)
-            drawLine(guide, Offset(right, top), Offset(right, bottom), sw)
-            drawLine(guide, Offset(right, bottom), Offset(left, bottom), sw)
-            drawLine(guide, Offset(left, bottom), Offset(left, top), sw)
-            // Rule-of-thirds guides
-            for (i in 1..2) {
-                val x = left + doc.width * scale * i / 3f
-                val y = top + doc.height * scale * i / 3f
-                drawLine(guide, Offset(x, top), Offset(x, bottom), sw)
-                drawLine(guide, Offset(left, y), Offset(right, y), sw)
+            if (showGuides) {
+                val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.argb(190, 48, 210, 205)
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.2f / scale.coerceAtLeast(0.1f)
+                }
+                val w = doc.width.toFloat()
+                val h = doc.height.toFloat()
+                // Rule-of-thirds plus center crosshair; editor overlay only, never exported.
+                nc.drawLine(w / 3f, 0f, w / 3f, h, guidePaint)
+                nc.drawLine(w * 2f / 3f, 0f, w * 2f / 3f, h, guidePaint)
+                nc.drawLine(0f, h / 3f, w, h / 3f, guidePaint)
+                nc.drawLine(0f, h * 2f / 3f, w, h * 2f / 3f, guidePaint)
+                guidePaint.color = android.graphics.Color.argb(210, 255, 184, 77)
+                guidePaint.strokeWidth = 1.8f / scale.coerceAtLeast(0.1f)
+                nc.drawLine(w / 2f, 0f, w / 2f, h, guidePaint)
+                nc.drawLine(0f, h / 2f, w, h / 2f, guidePaint)
+                guidePaint.color = android.graphics.Color.argb(180, 48, 210, 205)
+                nc.drawRect(0f, 0f, w, h, guidePaint)
             }
-            // Center crosshair is slightly stronger for alignment.
-            val cx = (left + right) / 2f
-            val cy = (top + bottom) / 2f
-            drawLine(centerGuide, Offset(cx, top), Offset(cx, bottom), 1.4.dp.toPx())
-            drawLine(centerGuide, Offset(left, cy), Offset(right, cy), 1.4.dp.toPx())
+            nc.restore()
         }
     }
 }

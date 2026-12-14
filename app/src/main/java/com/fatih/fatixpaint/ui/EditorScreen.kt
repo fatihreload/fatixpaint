@@ -173,7 +173,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(vm.projectName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(vm.projectName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = { IconButton(onClick = { exit() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     TextButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
@@ -201,12 +201,17 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 vm,
                 onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
                 onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
-                onPickImageSequence = { vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) },
                 onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },
                 onRemoveBackground = { vm.removeBackgroundImage() }
             )
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text("TOOLS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(start = 4.dp, bottom = 5.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     items(Tool.values().toList()) { t ->
                         FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
                     }
@@ -224,8 +229,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showLayers = true }) { Text("Layers (${vm.doc?.layers?.size ?: 0})") }
-                    OutlinedButton(onClick = { showBrush = true }) { Text("Brush settings") }
+                    OutlinedButton(onClick = { showLayers = true }, shape = RoundedCornerShape(16.dp)) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
+                    OutlinedButton(onClick = { showBrush = true }, shape = RoundedCornerShape(16.dp)) { Text("Brush settings") }
                 }
             }
         }

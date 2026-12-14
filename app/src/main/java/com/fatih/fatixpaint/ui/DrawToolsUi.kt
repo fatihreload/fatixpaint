@@ -55,7 +55,7 @@ fun SelectionBar(vm: EditorViewModel) {
             } else {
                 OutlinedButton(onClick = { vm.deselect() }, enabled = vm.hasSelection) { Text("Deselect") }
                 OutlinedButton(onClick = { vm.invertSelection() }, enabled = vm.hasSelection) { Text("Invert") }
-                OutlinedButton(onClick = { vm.liftSelection(false) }) { Text(if (vm.hasSelection) "Cut & move" else "Move layer") }
+                OutlinedButton(onClick = { vm.liftSelection(false) }) { Text(if (vm.hasSelection) "Cut & move" else "Transform active layer") }
                 OutlinedButton(onClick = { vm.liftSelection(true) }) { Text("Copy & move") }
                 OutlinedButton(onClick = { vm.clearSelectionContent() }) { Text("Clear") }
                 OutlinedButton(onClick = { vm.fillSelection() }) { Text("Fill colour") }
@@ -64,7 +64,7 @@ fun SelectionBar(vm: EditorViewModel) {
         if (vm.floatingActive) {
             Text("Drag to move · two fingers to scale and rotate · then Apply", style = MaterialTheme.typography.bodySmall)
         } else if (vm.tool.isSelect) {
-            Text("Drag on the canvas to select. Brush, eraser, fill and text only affect the selection.", style = MaterialTheme.typography.bodySmall)
+            Text(if (vm.hasSelection) "Drag to select, then use Cut & move to reposition or pinch to resize." else "To reposition an applied import: tap Transform active layer, then drag with one finger or pinch with two fingers. Drawings on other layers stay untouched.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

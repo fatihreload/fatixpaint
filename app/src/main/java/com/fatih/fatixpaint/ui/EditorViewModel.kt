@@ -1156,8 +1156,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val d = doc ?: return
         if (!isAnim || busy()) return
         if (floatingActive) floatCancel()
-        val layer = d.layers.getOrNull(activeLayerIndex) ?: return
-        if (layer.locked) { message = "Active track is locked"; return }
+        val currentLayer = d.layers.getOrNull(activeLayerIndex) ?: return
+        if (currentLayer.locked) { message = "Active track is locked"; return }
+        if (d.layers.size >= maxLayers) { message = "Layer limit reached; unlock space for an imported image"; return }
         flushCurrent()
         val cr = getApplication<Application>().contentResolver
         viewModelScope.launch {
@@ -1187,9 +1188,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (floatingActive) floatCancel()
-                floatBase = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                // Keep imported artwork isolated so it can still be repositioned or resized
+                // after the initial Apply action using Select → Transform active layer.
+                val importedLayer = PaintLayer(
+                    name = "Imported image",
+                    bitmap = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888),
+                    touched = true
+                )
+                d.layers.add(activeLayerIndex + 1, importedLayer)
+                activeLayerIndex += 1
+                layersTick++
+                floatBase = importedLayer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
                 floating = image
-                floatLayer = layer
+                floatLayer = importedLayer
                 floatMatrix.reset()
                 floatMatrix.postTranslate(
                     (d.width - image.width) / 2f,
@@ -1198,7 +1209,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 layer.touched = true
                 floatingActive = true
                 revision++
-                message = "Drag image to position it, then tap Apply"
+                message = "Drag or pinch to position · Apply to finish. You can transform it later as a separate layer."
             } catch (t: Throwable) {
                 error = "Image import failed: ${t.message}"
             }
@@ -1211,19 +1222,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!isAnim || busy()) return
         val layer = d.layers.getOrNull(activeLayerIndex) ?: return
         if (layer.locked) { message = "Active track is locked"; return }
-        // Keep the order returned by the multi-select document picker. Sorting by URI
-        // can silently scramble a numbered image sequence (for example 1, 10, 2).
-        val selectedUris = uris.distinct()
+        val sorted = uris.sortedBy { it.lastPathSegment ?: it.toString() }
         flushCurrent()
         val start = boundFrame.coerceAtLeast(0)
-        if (animFrames.size + selectedUris.size > 240) { message = "A project can have at most 240 frames"; return }
-        val bytes = d.width.toLong() * d.height * 4 * selectedUris.size
+        if (start + sorted.size > 240) { message = "A project can have at most 240 frames"; return }
+        val bytes = d.width.toLong() * d.height * 4 * sorted.size
         if (bytes > Runtime.getRuntime().maxMemory() * 0.4) { message = "Too many images for this canvas size"; return }
         val cr = getApplication<Application>().contentResolver
         viewModelScope.launch {
             try {
                 val bmps = withContext(Dispatchers.IO) {
-                    selectedUris.map { uri ->
+                    sorted.map { uri ->
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
                         var sample = 1
@@ -1241,16 +1250,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         out
                     }
                 }
-                // Insert a fresh frame for every selected image so existing frames
-                // are preserved instead of being overwritten.
-                animFrames.addAll(start, List(bmps.size) { Frame() })
-                bmps.forEachIndexed { k, bitmap ->
-                    animFrames[start + k].cels[layer.id] = bitmap
+                bmps.forEachIndexed { k, b ->
+                    val fi = start + k
+                    while (animFrames.size <= fi) animFrames.add(Frame())
+                    animFrames[fi].cels[layer.id] = b
                 }
                 boundFrame = -1
                 bindFrame(start)
                 markDirty(false)
-                message = "Imported ${bmps.size} images into ${bmps.size} new frames"
+                message = "Imported ${bmps.size} images as frames"
             } catch (t: Throwable) {
                 error = "Import failed: ${t.message}"
             }
@@ -1771,12 +1779,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val base = floatBase ?: return
         Canvas(l.bitmap).drawBitmap(fl, floatMatrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         pushUndo(l.id, base)
+        val wasImportedArtwork = l.name == "Imported image"
         endFloating()
         fl.recycle()
         selection = null
         hasSelection = false
         markDirty()
         revision++
+        if (wasImportedArtwork) message = "Applied on its own layer. To move or resize later: choose a Select tool → Transform active layer."
     }
 
     fun floatCancel() {

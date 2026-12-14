@@ -55,7 +55,7 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     @Suppress("UNUSED_VARIABLE") val revision = vm.revision
     val hasBackgroundImage = vm.doc?.backgroundBitmap != null
@@ -68,19 +68,23 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
         if (vm.currentFrame in frames.indices) listState.animateScrollToItem(vm.currentFrame)
     }
     val epoch = vm.thumbEpoch
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { vm.togglePlay() }) { Text(if (vm.playing) "Pause" else "Play") }
+            OutlinedButton(onClick = { vm.togglePlay() }, shape = RoundedCornerShape(16.dp)) { Text(if (vm.playing) "Ⅱ Pause" else "▶ Play") }
             FilterChip(selected = vm.loop, onClick = { vm.loop = !vm.loop }, label = { Text("Loop") })
             Box {
-                OutlinedButton(onClick = { fpsMenu = true }) { Text("${vm.fps} FPS") }
+                OutlinedButton(onClick = { fpsMenu = true }, shape = RoundedCornerShape(16.dp)) { Text("${vm.fps} FPS") }
                 DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
                     FPS_PRESETS.forEach { f ->
                         DropdownMenuItem(text = { Text("$f FPS") }, onClick = { fpsMenu = false; vm.setFramerate(f) })
                     }
                 }
             }
-            OutlinedButton(onClick = { showOnion = true }) { Text(if (vm.onionEnabled) "Onion: on" else "Onion: off") }
+            OutlinedButton(onClick = { showOnion = true }, shape = RoundedCornerShape(16.dp)) { Text(if (vm.onionEnabled) "Onion skin · On" else "Onion skin · Off") }
             TextButton(onClick = { cellW = (cellW - 8).coerceAtLeast(48) }) { Text("Zoom −") }
             TextButton(onClick = { cellW = (cellW + 8).coerceAtMost(144) }) { Text("Zoom +") }
         }
@@ -129,7 +133,6 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
                 TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
             OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
-            OutlinedButton(onClick = onPickImageSequence) { Text("Import many images") }
             OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
             if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }

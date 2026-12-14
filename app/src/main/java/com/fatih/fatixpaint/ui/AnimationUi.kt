@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -33,6 +35,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -54,6 +58,7 @@ import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
@@ -133,14 +138,24 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
             OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
             if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }
-        if (showAudioTracks) tracks.forEachIndexed { index, track ->
-            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("♪ ${index + 1}. ${track.name}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    TextButton(onClick = { vm.removeAudio(track.id) }) { Text("Remove") }
+        // Audio controls float above the editor; they never consume canvas/timeline height.
+        if (showAudioTracks) {
+            ModalBottomSheet(onDismissRequest = { showAudioTracks = false }) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Audio tracks (${tracks.size})", style = MaterialTheme.typography.titleLarge)
+                    if (tracks.isEmpty()) Text("No audio imported yet.", Modifier.padding(vertical = 12.dp))
+                    tracks.forEachIndexed { index, track ->
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("♪ ${index + 1}. ${track.name}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                TextButton(onClick = { vm.removeAudio(track.id) }) { Text("Remove") }
+                            }
+                            LabeledSlider("Volume", track.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(track.id, it) }
+                            LabeledSlider("Start", track.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(track.id, it.toInt()) }
+                        }
+                    }
+                    OutlinedButton(onClick = onPickAudios, modifier = Modifier.fillMaxWidth()) { Text("＋ Import more audio") }
                 }
-                LabeledSlider("Volume", track.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(track.id, it) }
-                LabeledSlider("Start", track.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(track.id, it.toInt()) }
             }
         }
     }

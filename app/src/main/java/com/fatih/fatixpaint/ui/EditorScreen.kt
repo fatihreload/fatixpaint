@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -116,6 +117,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
     var activeToolGroup by remember { mutableStateOf("Draw") }
+    var showToolPanel by remember { mutableStateOf(false) }
     var showCanvasGuides by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showHybrid by remember { mutableStateOf(false) }
@@ -199,6 +201,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            // The canvas keeps its allocated size. Tool controls are shown as an overlay sheet.
             Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showCanvasGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
@@ -208,19 +211,32 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },
                 onRemoveBackground = { vm.removeBackgroundImage() }
             )
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            // Compact group navigation is always anchored at the bottom; details open above it.
+            val groups = listOf("Draw", "Shapes", "Select", "Fill & Text", "Color", "Layers")
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Compact category rail: only the selected tool group's controls are composed.
-                val groups = listOf("Draw", "Shapes", "Select", "Fill & Text", "Color", "Layers")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    groups.forEach { group ->
-                        FilterChip(selected = activeToolGroup == group, onClick = { activeToolGroup = group }, label = { Text(group) })
-                    }
+                groups.forEach { group ->
+                    FilterChip(
+                        selected = activeToolGroup == group,
+                        onClick = { activeToolGroup = group; showToolPanel = true },
+                        label = { Text(group, maxLines = 1) }
+                    )
                 }
+            }
+        }
+    }
+
+    if (showToolPanel) {
+        ModalBottomSheet(onDismissRequest = { showToolPanel = false }) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(activeToolGroup, style = MaterialTheme.typography.titleLarge)
                 when (activeToolGroup) {
                     "Draw" -> {
                         ToolGroupRow(vm, listOf(Tool.PENCIL, Tool.PEN, Tool.BRUSH, Tool.AIRBRUSH, Tool.MARKER, Tool.ERASER))
@@ -262,8 +278,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                     }
                     "Layers" -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { showLayers = true }) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
-                            OutlinedButton(onClick = { showBrush = true }) { Text("Brush settings") }
+                            OutlinedButton(onClick = { showToolPanel = false; showLayers = true }) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
+                            OutlinedButton(onClick = { showToolPanel = false; showBrush = true }) { Text("Brush settings") }
                         }
                     }
                 }

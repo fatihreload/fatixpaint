@@ -1206,7 +1206,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     (d.width - image.width) / 2f,
                     (d.height - image.height) / 2f
                 )
-                layer.touched = true
+                importedLayer.touched = true
                 floatingActive = true
                 revision++
                 message = "Drag or pinch to position · Apply to finish. You can transform it later as a separate layer."

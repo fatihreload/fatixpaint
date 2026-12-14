@@ -55,7 +55,7 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     @Suppress("UNUSED_VARIABLE") val revision = vm.revision
     val hasBackgroundImage = vm.doc?.backgroundBitmap != null
@@ -63,6 +63,7 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
     var showOnion by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var cellW by remember { mutableIntStateOf(68) }
+    var showAudioTracks by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     LaunchedEffect(vm.currentFrame) {
         if (vm.currentFrame in frames.indices) listState.animateScrollToItem(vm.currentFrame)
@@ -119,27 +120,28 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
             TextButton(onClick = { vm.changeHold(-1) }) { Text("Hold −") }
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
         }
-        val a = vm.audio
+        val tracks = vm.audioTracks.toList()
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (a == null) {
-                OutlinedButton(onClick = onPickAudio) { Text("♪ Add audio…") }
-            } else {
-                Text("♪ ${a.name}", style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = onPickAudio) { Text("Replace") }
-                TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
-            }
+            OutlinedButton(onClick = { showAudioTracks = !showAudioTracks }) { Text("♫ Audio tracks · ${tracks.size}") }
+            OutlinedButton(onClick = onPickAudios) { Text("＋ Import audio") }
             OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
             OutlinedButton(onClick = onPickImageSequence) { Text("Import many images") }
             OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
             if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }
-        if (a != null) {
-            LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }
-            LabeledSlider("Start", a.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(it.toInt()) }
+        if (showAudioTracks) tracks.forEachIndexed { index, track ->
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("♪ ${index + 1}. ${track.name}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    TextButton(onClick = { vm.removeAudio(track.id) }) { Text("Remove") }
+                }
+                LabeledSlider("Volume", track.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(track.id, it) }
+                LabeledSlider("Start", track.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(track.id, it.toInt()) }
+            }
         }
     }
     if (showOnion) OnionDialog(vm) { showOnion = false }

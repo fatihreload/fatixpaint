@@ -133,8 +133,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     val seqLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importImageSequence(uris)
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importAudio(uri)
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importAudios(uris)
     }
     val frameImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFrameImage(uri)
@@ -202,7 +202,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
             Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showCanvasGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
-                onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                onPickAudios = { audioPicker.launch(arrayOf("audio/*")) },
                 onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
                 onPickImageSequence = { vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) },
                 onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },

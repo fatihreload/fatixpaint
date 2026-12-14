@@ -138,7 +138,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     onionPrev = a.onionPrev
                     onionNext = a.onionNext
                     onionOpacity = a.onionOpacity
-                    audio = a.audio
+                    audioTracks.clear(); audioTracks.addAll(if (a.audioTracks.isNotEmpty()) a.audioTracks else listOfNotNull(a.audio))
                     boundFrame = -1
                     bindFrame(a.current)
                 }
@@ -836,7 +836,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 Frame(f.id, f.hold, m)
             } else Frame(f.id, f.hold, f.cels)
         }.toMutableList()
-        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity, audio)
+        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity, null).also { it.audioTracks.addAll(audioTracks); it.audio = audioTracks.firstOrNull() }
     }
 
     fun frameHasContent(i: Int): Boolean {
@@ -963,8 +963,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         flushCurrent()
         val frames = animFrames.toList()
         val fpsNow = fps
-        val audioF = if (audio != null) audioFile() else null
-        val audioStartUs = (audio?.startFrame ?: 0).toLong() * 1_000_000L / fpsNow
+        val exportAudio = audioTracks.firstOrNull()
+        val audioF = exportAudio?.let { audioFile(it) }
+        val audioStartUs = (exportAudio?.startFrame ?: 0).toLong() * 1_000_000L / fpsNow
         var audioWritten = false
         exportJob = viewModelScope.launch {
             exporting = true
@@ -1020,7 +1021,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         tmp.inputStream().use { it.copyTo(out) }
                     }
                 }
-                message = if (audioF != null && o.format == "mp4" && !audioWritten) "Animation exported (audio skipped: only AAC/M4A audio can be added to MP4)" else "Animation exported"
+                message = if (audioTracks.size > 1 && o.format == "mp4") "Animation exported. Current MP4 exporter embeds the first audio track only; other tracks remain saved in the project." else if (audioF != null && o.format == "mp4" && !audioWritten) "Animation exported (audio skipped: only AAC/M4A audio can be added to MP4)" else "Animation exported"
             } catch (e: CancellationException) {
                 message = "Export cancelled"
             } catch (t: Throwable) {
@@ -1297,14 +1298,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ================= Phase 8: thumbnails, audio, camera keys, live 3D preview =================
 
     val frameVer = mutableStateMapOf<String, Int>()
+    val audioTracks = mutableStateListOf<AudioClip>()
+    val audio: AudioClip? get() = audioTracks.firstOrNull()
     var thumbEpoch by mutableIntStateOf(0); private set
-    var audio by mutableStateOf<AudioClip?>(null); private set
     var keyTick by mutableIntStateOf(0); private set
     var livePreview by mutableStateOf(false); private set
     private var liveBitmap: Bitmap? = null
     private var liveJob: Job? = null
-    private var player: MediaPlayer? = null
-    private var audioStarted = false
+    private val players = mutableMapOf<String, MediaPlayer>()
+    private val startedAudio = mutableSetOf<String>()
 
     fun frameVersion(id: String): Int = frameVer[id] ?: 0
 
@@ -1337,105 +1339,119 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- audio -----
 
-    private fun audioFile(): File? {
-        val a = audio ?: return null
-        val f = File(getApplication<Application>().cacheDir, "audio_cache.${a.ext}")
+    private fun audioFile(a: AudioClip): File {
+        val f = File(getApplication<Application>().cacheDir, "audio_${a.id}.${a.ext}")
         if (!f.exists() || f.length() != a.bytes.size.toLong()) f.writeBytes(a.bytes)
         return f
     }
 
-    fun importAudio(uri: Uri) {
-        if (!isAnim || busy()) return
+    fun importAudio(uri: Uri) = importAudios(listOf(uri))
+
+    fun importAudios(uris: List<Uri>) {
+        if (!isAnim || busy() || uris.isEmpty()) return
         val cr = getApplication<Application>().contentResolver
-        val cache = getApplication<Application>().cacheDir
         viewModelScope.launch {
+            var added = 0
             try {
-                val (bytes, name) = withContext(Dispatchers.IO) {
-                    val b = cr.openInputStream(uri).use { ins ->
-                        requireNotNull(ins) { "Cannot open the file" }
-                        ins.readBytes()
+                for (uri in uris) {
+                    val (bytes, name) = withContext(Dispatchers.IO) {
+                        val b = cr.openInputStream(uri).use { ins ->
+                            requireNotNull(ins) { "Cannot open the file" }
+                            ins.readBytes()
+                        }
+                        if (b.size > 25 * 1024 * 1024) throw IOException("$uri is larger than 25 MB")
+                        var nm = "audio"
+                        cr.query(uri, null, null, null, null)?.use { c ->
+                            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (i >= 0 && c.moveToFirst()) nm = c.getString(i)
+                        }
+                        Pair(b, nm)
                     }
-                    if (b.size > 25 * 1024 * 1024) throw java.io.IOException("Audio file is larger than 25 MB")
-                    var nm = "audio"
-                    cr.query(uri, null, null, null, null)?.use { c ->
-                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (i >= 0 && c.moveToFirst()) nm = c.getString(i)
+                    val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "m4a" }.take(5)
+                    val ok = withContext(Dispatchers.IO) {
+                        val f = File(getApplication<Application>().cacheDir, "audio_check_${System.nanoTime()}.$ext")
+                        f.writeBytes(bytes)
+                        try {
+                            val r = MediaMetadataRetriever()
+                            r.setDataSource(f.path)
+                            val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            r.release()
+                            dur != null
+                        } catch (_: Throwable) { false } finally { f.delete() }
                     }
-                    Pair(b, nm)
+                    if (!ok) throw IOException("Audio format is not supported: $name")
+                    audioTracks.add(AudioClip(name, ext, bytes))
+                    added++
                 }
-                val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "m4a" }.take(5)
-                val ok = withContext(Dispatchers.IO) {
-                    val f = File(cache, "audio_check.$ext")
-                    f.writeBytes(bytes)
-                    try {
-                        val r = MediaMetadataRetriever()
-                        r.setDataSource(f.path)
-                        val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        r.release()
-                        dur != null
-                    } catch (_: Throwable) {
-                        false
-                    } finally {
-                        f.delete()
-                    }
-                }
-                if (!ok) throw java.io.IOException("This audio format is not supported on this device")
-                audio = AudioClip(name, ext, bytes)
                 framesTick++
                 markDirty(false)
-                message = "Audio added: $name (any playable format previews; MP4 export includes AAC/M4A only)"
+                message = "$added audio track(s) added. Tracks can play together in preview."
             } catch (t: Throwable) {
-                error = "Audio import failed: ${t.message}"
+                if (added > 0) { framesTick++; markDirty(false) }
+                error = "Audio import stopped after $added file(s): ${t.message}"
             }
         }
     }
 
-    fun removeAudio() { stopPlay(); audio = null; framesTick++; markDirty(false) }
-    fun setAudioVolume(v: Float) { audio?.volume = v.coerceIn(0f, 1f); player?.setVolume(v, v); framesTick++; markDirty(false) }
-    fun setAudioStart(f: Int) { audio?.startFrame = f.coerceAtLeast(0); framesTick++; markDirty(false) }
+    fun removeAudio(id: String) {
+        stopPlay()
+        audioTracks.removeAll { it.id == id }
+        framesTick++
+        markDirty(false)
+    }
+    fun setAudioVolume(id: String, v: Float) {
+        val a = audioTracks.firstOrNull { it.id == id } ?: return
+        a.volume = v.coerceIn(0f, 1f)
+        players[id]?.setVolume(a.volume, a.volume)
+        framesTick++
+        markDirty(false)
+    }
+    fun setAudioStart(id: String, f: Int) {
+        audioTracks.firstOrNull { it.id == id }?.startFrame = f.coerceAtLeast(0)
+        framesTick++
+        markDirty(false)
+    }
 
     private fun prepareAudio() {
         releasePlayer()
-        val a = audio ?: return
-        val f = audioFile() ?: return
-        try {
-            val mp = MediaPlayer()
-            mp.setDataSource(f.path)
-            mp.prepare()
-            mp.setVolume(a.volume, a.volume)
-            player = mp
-            audioStarted = false
-        } catch (t: Throwable) {
-            message = "Audio preview failed: ${t.message}"
-            releasePlayer()
+        audioTracks.forEach { a ->
+            try {
+                val mp = MediaPlayer()
+                mp.setDataSource(audioFile(a).path)
+                mp.prepare()
+                mp.setVolume(a.volume, a.volume)
+                players[a.id] = mp
+            } catch (t: Throwable) {
+                message = "Audio preview failed for ${a.name}: ${t.message}"
+            }
         }
     }
 
     private fun syncAudio(frameIdx: Int) {
-        val a = audio ?: return
-        val mp = player ?: return
-        if (audioStarted) return
         val tlMs = animFrames.take(frameIdx).sumOf { it.hold }.toLong() * 1000L / fps
-        val startMs = a.startFrame.toLong() * 1000L / fps
-        if (tlMs >= startMs) {
-            try {
-                mp.seekTo((tlMs - startMs).toInt())
-                mp.start()
-                audioStarted = true
-            } catch (_: Throwable) {
+        audioTracks.forEach { a ->
+            val mp = players[a.id] ?: return@forEach
+            if (a.id in startedAudio) return@forEach
+            val startMs = a.startFrame.toLong() * 1000L / fps
+            if (tlMs >= startMs) {
+                try {
+                    mp.seekTo((tlMs - startMs).toInt())
+                    mp.start()
+                    startedAudio.add(a.id)
+                } catch (_: Throwable) { }
             }
         }
     }
 
     private fun restartAudio() {
-        try { player?.pause() } catch (_: Throwable) {}
-        audioStarted = false
+        players.values.forEach { try { it.pause(); it.seekTo(0) } catch (_: Throwable) {} }
+        startedAudio.clear()
     }
 
     private fun releasePlayer() {
-        try { player?.release() } catch (_: Throwable) {}
-        player = null
-        audioStarted = false
+        players.values.forEach { try { it.release() } catch (_: Throwable) {} }
+        players.clear()
+        startedAudio.clear()
     }
 
     // ----- camera keys (hybrid) -----

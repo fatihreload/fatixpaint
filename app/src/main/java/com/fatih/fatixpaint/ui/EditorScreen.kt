@@ -135,7 +135,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         if (uri != null) vm.importAudio(uri)
     }
     val frameImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importImageSequence(listOf(uri))
+        if (uri != null) vm.importFrameImage(uri)
     }
     val backgroundImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importBackgroundImage(uri)

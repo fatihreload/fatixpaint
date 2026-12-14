@@ -1151,6 +1151,60 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         message = "Background image removed"
     }
 
+    /** Imports one image as a movable floating object on the current animation frame. */
+    fun importFrameImage(uri: Uri) {
+        val d = doc ?: return
+        if (!isAnim || busy()) return
+        if (floatingActive) floatCancel()
+        val layer = d.layers.getOrNull(activeLayerIndex) ?: return
+        if (layer.locked) { message = "Active track is locked"; return }
+        flushCurrent()
+        val cr = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            try {
+                val image = withContext(Dispatchers.IO) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Invalid image")
+                    var sample = 1
+                    val maxSide = maxOf(d.width, d.height)
+                    while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) > maxSide * 2) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val src = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, opts) }
+                        ?: throw IOException("Cannot read image")
+                    val maxW = (d.width * 0.68f).coerceAtLeast(1f)
+                    val maxH = (d.height * 0.68f).coerceAtLeast(1f)
+                    val scale = minOf(1f, maxW / src.width, maxH / src.height)
+                    if (scale >= 0.999f) src else {
+                        val resized = Bitmap.createScaledBitmap(
+                            src,
+                            (src.width * scale).roundToInt().coerceAtLeast(1),
+                            (src.height * scale).roundToInt().coerceAtLeast(1),
+                            true
+                        )
+                        if (resized !== src) src.recycle()
+                        resized
+                    }
+                }
+                if (floatingActive) floatCancel()
+                floatBase = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                floating = image
+                floatLayer = layer
+                floatMatrix.reset()
+                floatMatrix.postTranslate(
+                    (d.width - image.width) / 2f,
+                    (d.height - image.height) / 2f
+                )
+                layer.touched = true
+                floatingActive = true
+                revision++
+                message = "Drag image to position it, then tap Apply"
+            } catch (t: Throwable) {
+                error = "Image import failed: ${t.message}"
+            }
+        }
+    }
+
     /** Imports images as consecutive frames on the active track, starting at the current frame. */
     fun importImageSequence(uris: List<Uri>) {
         val d = doc ?: return

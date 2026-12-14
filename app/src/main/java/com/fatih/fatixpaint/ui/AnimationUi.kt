@@ -60,7 +60,7 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
     val frames = vm.animFrames
     var showOnion by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
-    var cellW by remember { mutableIntStateOf(72) }
+    var cellW by remember { mutableIntStateOf(68) }
     val listState = rememberLazyListState()
     LaunchedEffect(vm.currentFrame) {
         if (vm.currentFrame in frames.indices) listState.animateScrollToItem(vm.currentFrame)
@@ -79,8 +79,8 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
                 }
             }
             OutlinedButton(onClick = { showOnion = true }) { Text(if (vm.onionEnabled) "Onion: on" else "Onion: off") }
-            TextButton(onClick = { cellW = (cellW - 16).coerceAtLeast(48) }) { Text("Zoom −") }
-            TextButton(onClick = { cellW = (cellW + 16).coerceAtMost(144) }) { Text("Zoom +") }
+            TextButton(onClick = { cellW = (cellW - 8).coerceAtLeast(48) }) { Text("Zoom −") }
+            TextButton(onClick = { cellW = (cellW + 8).coerceAtMost(144) }) { Text("Zoom +") }
         }
         LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             itemsIndexed(frames) { i, f ->

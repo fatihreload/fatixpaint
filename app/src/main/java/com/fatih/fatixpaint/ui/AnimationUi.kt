@@ -112,11 +112,13 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
             TextButton(onClick = { vm.moveFrame(1) }) { Text("Move ▶") }
             TextButton(onClick = { vm.changeHold(-1) }) { Text("Hold −") }
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
-            OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
-            OutlinedButton(onClick = onPickBackground) { Text("Background image") }
         }
         val a = vm.audio
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             if (a == null) {
                 OutlinedButton(onClick = onPickAudio) { Text("♪ Add audio…") }
             } else {
@@ -124,6 +126,8 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
                 TextButton(onClick = onPickAudio) { Text("Replace") }
                 TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
+            OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
+            OutlinedButton(onClick = onPickBackground) { Text("Background") }
         }
         if (a != null) {
             LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }

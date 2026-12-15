@@ -132,25 +132,26 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
             Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Keep related actions paired in the same row: audio/audio, image/image, background/remove.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onPickAudios, modifier = Modifier.weight(1f)) {
                     Text("♫ Import audio", maxLines = 1)
-                }
-                OutlinedButton(onClick = onPickFrameImage, modifier = Modifier.weight(1f)) {
-                    Text("Image → Frame", maxLines = 1)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPickBackground, modifier = Modifier.weight(1f)) {
-                    Text(if (hasBackgroundImage) "Replace background" else "Background", maxLines = 1)
                 }
                 OutlinedButton(onClick = { showAudioTracks = true }, modifier = Modifier.weight(1f)) {
                     Text("♫ Audio track (${tracks.size})", maxLines = 1)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPickFrameImage, modifier = Modifier.weight(1f)) {
+                    Text("Image → Frame", maxLines = 1)
+                }
                 OutlinedButton(onClick = onPickImageSequence, modifier = Modifier.weight(1f)) {
                     Text("Import many images", maxLines = 1)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPickBackground, modifier = Modifier.weight(1f)) {
+                    Text(if (hasBackgroundImage) "Replace background" else "Background", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onRemoveBackground,

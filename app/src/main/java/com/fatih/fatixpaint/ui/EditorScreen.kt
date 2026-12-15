@@ -202,6 +202,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 vm,
                 onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
                 onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
+                onPickManyImages = { vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) },
                 onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },
                 onRemoveBackground = { vm.removeBackgroundImage() }
             )

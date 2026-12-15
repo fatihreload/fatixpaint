@@ -115,6 +115,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showLayers by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showHybrid by remember { mutableStateOf(false) }
     var show3D by remember { mutableStateOf(false) }
@@ -208,29 +209,40 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 Modifier.fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Text("TOOLS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(start = 4.dp, bottom = 5.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    items(Tool.values().toList()) { t ->
-                        FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
-                    }
+                // Keep the tool drawer collapsed by default so the canvas gets the full available height.
+                Row(
+                    Modifier.fillMaxWidth().clickable { showTools = !showTools }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("TOOLS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+                    Text(" · ${vm.tool.label}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f))
+                    Text(if (showTools) "Tutup  ▲" else "Buka  ▼", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
-                ToolOptions(vm)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(44.dp).background(Color(vm.color), CircleShape)
-                            .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                            .clickable { showColor = true }
-                    )
-                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
-                        LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                if (showTools) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items(Tool.values().toList()) { t ->
+                            FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
+                        }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showLayers = true }, shape = RoundedCornerShape(16.dp)) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
-                    OutlinedButton(onClick = { showBrush = true }, shape = RoundedCornerShape(16.dp)) { Text("Brush settings") }
+                    ToolOptions(vm)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(44.dp).background(Color(vm.color), CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { showColor = true }
+                        )
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                            LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showLayers = true }, shape = RoundedCornerShape(16.dp)) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
+                        OutlinedButton(onClick = { showBrush = true }, shape = RoundedCornerShape(16.dp)) { Text("Brush settings") }
+                    }
                 }
             }
         }

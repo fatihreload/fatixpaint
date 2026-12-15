@@ -13,7 +13,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.fatih.fatixpaint.core.Tool
 
 @Composable
-fun ToolOptions(vm: EditorViewModel) {
+fun ToolOptions(vm: EditorViewModel, showSelection: Boolean = true) {
     Column {
         Row(
             Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
@@ -40,14 +39,7 @@ fun ToolOptions(vm: EditorViewModel) {
             }
             if (vm.maskEdit) Text("Editing mask: brush reveals, eraser hides", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Rapikan garis otomatis", style = MaterialTheme.typography.labelMedium)
-                Text("Kenali garis lurus, lingkaran, oval, segitiga dan persegi.", style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = vm.shapeCorrectionEnabled, onCheckedChange = { vm.shapeCorrectionEnabled = it })
-        }
-        if (vm.tool.isSelect || vm.hasSelection || vm.floatingActive) SelectionBar(vm)
+        if (showSelection && (vm.tool.isSelect || vm.hasSelection || vm.floatingActive)) SelectionBar(vm)
     }
 }
 

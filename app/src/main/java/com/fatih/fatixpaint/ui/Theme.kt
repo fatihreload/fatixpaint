@@ -12,31 +12,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val FxPurple = Color(0xFF9B6BFF)
-val FxBlue = Color(0xFF4F8CFF)
-val FxCyan = Color(0xFF43D9E8)
-val FxPink = Color(0xFFFF6FAE)
+val FxPurple = Color(0xFF16B8A6) // legacy name retained; now the primary accent is teal
+val FxBlue = Color(0xFF3B82F6)
+val FxCyan = Color(0xFF38BDF8)
+val FxPink = Color(0xFFF59E0B)
 
 private val DarkColors = darkColorScheme(
-    primary = FxPurple,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF38245F),
-    onPrimaryContainer = Color(0xFFEBDDFF),
-    secondary = FxBlue,
-    onSecondary = Color.White,
-    tertiary = FxCyan,
-    background = Color(0xFF0A0912),
-    surface = Color(0xFF151322),
-    surfaceVariant = Color(0xFF211D32),
-    onBackground = Color(0xFFF5F1FF),
-    onSurface = Color(0xFFF5F1FF),
-    onSurfaceVariant = Color(0xFFC8C0DD),
-    outline = Color(0xFF625A78)
+    primary = Color(0xFF16B8A6),
+    onPrimary = Color(0xFF062A28),
+    primaryContainer = Color(0xFF164E4A),
+    onPrimaryContainer = Color(0xFFCCFBF1),
+    secondary = Color(0xFF60A5FA),
+    onSecondary = Color(0xFF071A32),
+    tertiary = Color(0xFFF59E0B),
+    background = Color(0xFF101820),
+    surface = Color(0xFF17232D),
+    surfaceVariant = Color(0xFF263442),
+    onBackground = Color(0xFFE8EEF3),
+    onSurface = Color(0xFFE8EEF3),
+    onSurfaceVariant = Color(0xFFB8C5D0),
+    outline = Color(0xFF526272)
 )
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF7042D8), secondary = Color(0xFF2868D9), tertiary = Color(0xFF087E91),
-    background = Color(0xFFF7F5FC), surface = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFECE7F7)
+    primary = Color(0xFF0F9488), secondary = Color(0xFF2563EB), tertiary = Color(0xFFD97706),
+    background = Color(0xFFF1F5F9), surface = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFE2E8F0)
 )
 
 private val FxShapes = Shapes(

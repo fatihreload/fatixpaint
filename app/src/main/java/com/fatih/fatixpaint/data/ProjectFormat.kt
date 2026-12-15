@@ -31,7 +31,7 @@ import java.util.zip.ZipOutputStream
  * Newer format versions are refused (never silently dropped).
  */
 object ProjectFormat {
-    const val VERSION = 7
+    const val VERSION = 8
     const val MANIFEST = "manifest.json"
     const val THUMB = "thumbnail.png"
 
@@ -87,7 +87,7 @@ object ProjectFormat {
             layersJson.put(lj)
         }
         val m = JSONObject()
-            .put("formatVersion", if (doc.backgroundBitmap != null) 7 else if (doc.layers.any { it.usesAdvancedFlags }) 6 else if (anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 5 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
+            .put("formatVersion", if ((anim?.audioTracks?.size ?: 0) > 1) 8 else if (doc.backgroundBitmap != null) 8 else if (doc.layers.any { it.usesAdvancedFlags }) 7 else if (anim?.audioTracks?.isNotEmpty() == true || anim?.audio != null || hybrid?.cameraKeys?.isNotEmpty() == true) 6 else if (sceneJson != null) 4 else if (anim != null) 2 else 1).put("app", "Fati-X Paint")
             .put("id", meta.id).put("name", meta.name).put("type", meta.type)
             .put("createdAt", meta.createdAt).put("modifiedAt", meta.modifiedAt)
             .put("width", doc.width).put("height", doc.height)
@@ -107,10 +107,13 @@ object ProjectFormat {
                 .put("onionEnabled", anim.onionEnabled).put("onionPrev", anim.onionPrev)
                 .put("onionNext", anim.onionNext).put("onionOpacity", anim.onionOpacity.toDouble())
                 .put("frames", fa)
-            anim.audio?.let { a ->
-                aj.put("audio", JSONObject().put("file", "audio/track.${a.ext}").put("name", a.name).put("ext", a.ext)
-                    .put("volume", a.volume.toDouble()).put("startFrame", a.startFrame))
+            val tracks = if (anim.audioTracks.isNotEmpty()) anim.audioTracks else listOfNotNull(anim.audio)
+            val audioArray = JSONArray()
+            tracks.forEach { a ->
+                audioArray.put(JSONObject().put("id", a.id).put("file", "audio/${a.id}.${a.ext}")
+                    .put("name", a.name).put("ext", a.ext).put("volume", a.volume.toDouble()).put("startFrame", a.startFrame))
             }
+            if (audioArray.length() > 0) aj.put("audioTracks", audioArray)
             m.put("animation", aj)
         }
         if (sceneJson != null) {
@@ -158,10 +161,13 @@ object ProjectFormat {
                 zip.closeEntry()
             }
         }
-        anim?.audio?.let { a ->
-            zip.putNextEntry(ZipEntry("audio/track.${a.ext}"))
-            zip.write(a.bytes)
-            zip.closeEntry()
+        anim?.let { an ->
+            val tracks = if (an.audioTracks.isNotEmpty()) an.audioTracks else listOfNotNull(an.audio)
+            tracks.forEach { a ->
+                zip.putNextEntry(ZipEntry("audio/${a.id}.${a.ext}"))
+                zip.write(a.bytes)
+                zip.closeEntry()
+            }
         }
         if (thumb != null) {
             zip.putNextEntry(ZipEntry(THUMB))
@@ -297,10 +303,21 @@ object ProjectFormat {
                 onionNext = an.optInt("onionNext", 1).coerceIn(0, 3),
                 onionOpacity = an.optDouble("onionOpacity", 0.35).toFloat().coerceIn(0.05f, 0.9f)
             )
-            an.optJSONObject("audio")?.let { aj ->
+            val audioTracks = an.optJSONArray("audioTracks")
+            if (audioTracks != null) {
+                for (i in 0 until audioTracks.length()) {
+                    val aj = audioTracks.getJSONObject(i)
+                    val bytes = entries[aj.optString("file")] ?: throw IOException("Audio data of track ${i + 1} is missing")
+                    anim!!.audioTracks.add(AudioClip(aj.optString("name", "audio"), aj.optString("ext", "m4a"), bytes,
+                        aj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f), aj.optInt("startFrame", 0).coerceAtLeast(0), aj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }))
+                }
+                anim!!.audio = anim!!.audioTracks.firstOrNull()
+            } else an.optJSONObject("audio")?.let { aj ->
                 val bytes = entries[aj.optString("file")] ?: throw IOException("Audio data of this project is missing")
-                anim!!.audio = AudioClip(aj.optString("name", "audio"), aj.optString("ext", "m4a"), bytes,
+                val legacy = AudioClip(aj.optString("name", "audio"), aj.optString("ext", "m4a"), bytes,
                     aj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f), aj.optInt("startFrame", 0).coerceAtLeast(0))
+                anim!!.audio = legacy
+                anim!!.audioTracks.add(legacy)
             }
         }
         var scene: Scene3D? = null

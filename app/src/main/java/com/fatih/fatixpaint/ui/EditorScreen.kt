@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -115,7 +116,9 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     var showLayers by remember { mutableStateOf(false) }
     var showColor by remember { mutableStateOf(false) }
     var showBrush by remember { mutableStateOf(false) }
-    var showTools by remember { mutableStateOf(false) }
+    var activeToolGroup by remember { mutableStateOf("Draw") }
+    var showToolPanel by remember { mutableStateOf(false) }
+    var showCanvasGuides by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showHybrid by remember { mutableStateOf(false) }
     var show3D by remember { mutableStateOf(false) }
@@ -132,8 +135,8 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     val seqLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importImageSequence(uris)
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importAudio(uri)
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importAudios(uris)
     }
     val frameImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFrameImage(uri)
@@ -179,6 +182,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
                 actions = {
                     TextButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
                     TextButton(onClick = { vm.redo() }, enabled = vm.canRedo) { Text("Redo") }
+                    TextButton(onClick = { showCanvasGuides = !showCanvasGuides }) { Text(if (showCanvasGuides) "Guides · On" else "Guides") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -197,51 +201,86 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm) }
+            // The canvas keeps its allocated size. Tool controls are shown as an overlay sheet.
+            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showCanvasGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
-                onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                onPickAudios = { audioPicker.launch(arrayOf("audio/*")) },
                 onPickFrameImage = { frameImagePicker.launch(arrayOf("image/*")) },
+                onPickImageSequence = { vm.stopPlay(); seqLauncher.launch(arrayOf("image/*")) },
                 onPickBackground = { backgroundImagePicker.launch(arrayOf("image/*")) },
                 onRemoveBackground = { vm.removeBackgroundImage() }
             )
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            // Compact group navigation is always anchored at the bottom; details open above it.
+            val groups = listOf("Draw", "Shapes", "Select", "Fill & Text", "Color", "Layers")
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Keep the tool drawer collapsed by default so the canvas gets the full available height.
-                Row(
-                    Modifier.fillMaxWidth().clickable { showTools = !showTools }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("TOOLS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-                    Text(" · ${vm.tool.label}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(Modifier.weight(1f))
-                    Text(if (showTools) "Tutup  ▲" else "Buka  ▼", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                groups.forEach { group ->
+                    FilterChip(
+                        selected = activeToolGroup == group,
+                        onClick = { activeToolGroup = group; showToolPanel = true },
+                        label = { Text(group, maxLines = 1) }
+                    )
                 }
-                if (showTools) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        items(Tool.values().toList()) { t ->
-                            FilterChip(selected = vm.tool == t, onClick = { vm.tool = t }, label = { Text(t.label) })
+            }
+        }
+    }
+
+    if (showToolPanel) {
+        ModalBottomSheet(onDismissRequest = { showToolPanel = false }) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(activeToolGroup, style = MaterialTheme.typography.titleLarge)
+                when (activeToolGroup) {
+                    "Draw" -> {
+                        ToolGroupRow(vm, listOf(Tool.PENCIL, Tool.PEN, Tool.BRUSH, Tool.AIRBRUSH, Tool.MARKER, Tool.ERASER))
+                        ToolOptions(vm, showSelection = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(36.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                                LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                            }
                         }
                     }
-                    ToolOptions(vm)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(44.dp).background(Color(vm.color), CircleShape)
-                                .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                .clickable { showColor = true }
-                        )
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                            LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
-                            LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                    "Shapes" -> {
+                        ToolGroupRow(vm, listOf(Tool.LINE, Tool.RECT, Tool.ELLIPSE))
+                        ToolOptions(vm, showSelection = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(36.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                LabeledSlider("Size", vm.size, 1f, 200f, { it.toInt().toString() }) { vm.size = it }
+                                LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showLayers = true }, shape = RoundedCornerShape(16.dp)) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
-                        OutlinedButton(onClick = { showBrush = true }, shape = RoundedCornerShape(16.dp)) { Text("Brush settings") }
+                    "Select" -> {
+                        ToolGroupRow(vm, listOf(Tool.SEL_RECT, Tool.SEL_ELLIPSE, Tool.LASSO))
+                        ToolOptions(vm, showSelection = true)
+                    }
+                    "Fill & Text" -> {
+                        ToolGroupRow(vm, listOf(Tool.FILL, Tool.PICKER, Tool.TEXT))
+                        Text("Tap the canvas to use the selected tool.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    "Color" -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(42.dp).background(Color(vm.color), CircleShape).border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape).clickable { showColor = true })
+                            OutlinedButton(onClick = { showColor = true }) { Text("Choose colour") }
+                            Text("Opacity ${(vm.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                        }
+                        LabeledSlider("Opacity", vm.opacity, 0.05f, 1f, { "${(it * 100).toInt()}%" }) { vm.opacity = it }
+                    }
+                    "Layers" -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { showToolPanel = false; showLayers = true }) { Text("Layers · ${vm.doc?.layers?.size ?: 0}") }
+                            OutlinedButton(onClick = { showToolPanel = false; showBrush = true }) { Text("Brush settings") }
+                        }
                     }
                 }
             }
@@ -290,6 +329,15 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
 }
 
 @Composable
+private fun ToolGroupRow(vm: EditorViewModel, tools: List<Tool>) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(tools) { tool ->
+            FilterChip(selected = vm.tool == tool, onClick = { vm.tool = tool }, label = { Text(tool.label) })
+        }
+    }
+}
+
+@Composable
 internal fun LabeledSlider(label: String, value: Float, min: Float, max: Float, fmt: (Float) -> String, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(36.dp)) {
         Text(label, Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium)
@@ -299,7 +347,7 @@ internal fun LabeledSlider(label: String, value: Float, min: Float, max: Float, 
 }
 
 @Composable
-private fun PaintCanvas(vm: EditorViewModel) {
+private fun PaintCanvas(vm: EditorViewModel, showGuides: Boolean) {
     val doc = vm.doc ?: return
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -393,6 +441,26 @@ private fun PaintCanvas(vm: EditorViewModel) {
             nc.translate(offset.x, offset.y)
             nc.scale(scale, scale)
             vm.renderTo(nc, scale)
+            if (showGuides) {
+                val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.argb(190, 48, 210, 205)
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 1.2f / scale.coerceAtLeast(0.1f)
+                }
+                val w = doc.width.toFloat()
+                val h = doc.height.toFloat()
+                // Rule-of-thirds plus center crosshair; editor overlay only, never exported.
+                nc.drawLine(w / 3f, 0f, w / 3f, h, guidePaint)
+                nc.drawLine(w * 2f / 3f, 0f, w * 2f / 3f, h, guidePaint)
+                nc.drawLine(0f, h / 3f, w, h / 3f, guidePaint)
+                nc.drawLine(0f, h * 2f / 3f, w, h * 2f / 3f, guidePaint)
+                guidePaint.color = android.graphics.Color.argb(210, 255, 184, 77)
+                guidePaint.strokeWidth = 1.8f / scale.coerceAtLeast(0.1f)
+                nc.drawLine(w / 2f, 0f, w / 2f, h, guidePaint)
+                nc.drawLine(0f, h / 2f, w, h / 2f, guidePaint)
+                guidePaint.color = android.graphics.Color.argb(180, 48, 210, 205)
+                nc.drawRect(0f, 0f, w, h, guidePaint)
+            }
             nc.restore()
         }
     }

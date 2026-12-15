@@ -55,7 +55,7 @@ import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickManyImages: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     @Suppress("UNUSED_VARIABLE") val revision = vm.revision
     val hasBackgroundImage = vm.doc?.backgroundBitmap != null
@@ -120,44 +120,21 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage:
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
         }
         val a = vm.audio
-        // Keep each related pair vertically grouped: Audio, Image, and Background.
-        // This restores the six requested actions without putting them in one long row.
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Top
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = onPickAudio, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (a == null) "♪ Import audio" else "♪ Replace audio", textAlign = TextAlign.Center)
-                }
-                TextButton(onClick = onPickAudio, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (a == null) "Audio track: empty" else "Audio track: ${a.name}", maxLines = 2, textAlign = TextAlign.Center)
-                }
-                if (a != null) {
-                    TextButton(onClick = { vm.removeAudio() }, modifier = Modifier.fillMaxWidth()) { Text("Remove track") }
-                }
+            if (a == null) {
+                OutlinedButton(onClick = onPickAudio) { Text("♪ Add audio…") }
+            } else {
+                Text("♪ ${a.name}", style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onPickAudio) { Text("Replace") }
+                TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = onPickFrameImage, modifier = Modifier.fillMaxWidth()) {
-                    Text("Image frame", textAlign = TextAlign.Center)
-                }
-                OutlinedButton(onClick = onPickManyImages, modifier = Modifier.fillMaxWidth()) {
-                    Text("Import many images", textAlign = TextAlign.Center)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(onClick = onPickBackground, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (hasBackgroundImage) "Replace BG" else "Background", textAlign = TextAlign.Center)
-                }
-                OutlinedButton(
-                    onClick = onRemoveBackground,
-                    enabled = hasBackgroundImage,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Remove background", textAlign = TextAlign.Center)
-                }
-            }
+            OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
+            OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
+            if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }
         if (a != null) {
             LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }

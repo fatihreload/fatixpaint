@@ -490,68 +490,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 path.moveTo(first.first, first.second); path.lineTo(last.first, last.second)
             } else return
         } else {
-            // Detect angular corners BEFORE testing roundness. A hand-drawn square can
-            // have a low radial deviation and was previously misclassified as a circle.
-            val corners = ArrayList<Pair<Float, Float>>()
-            val stride = (pts.size / 100).coerceAtLeast(1)
-            for (i in pts.indices step stride) {
-                val prev = pts[(i - 2 + pts.size) % pts.size]
-                val cur = pts[i]
-                val next = pts[(i + 2) % pts.size]
-                val ax = prev.first - cur.first; val ay = prev.second - cur.second
-                val bx = next.first - cur.first; val by = next.second - cur.second
-                val denom = (hypot(ax, ay) * hypot(bx, by)).coerceAtLeast(1f)
-                val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1f, 1f)
-                val angle = Math.toDegrees(kotlin.math.acos(cosine).toDouble())
-                if (angle < 118.0 && (corners.isEmpty() || hypot(cur.first - corners.last().first, cur.second - corners.last().second) > diag * 0.10f)) {
-                    corners.add(cur)
+            // Closed, round gestures become an ellipse; near-equal dimensions become a circle.
+            val cx = (minX + maxX) / 2f; val cy = (minY + maxY) / 2f
+            val rx = w / 2f; val ry = h / 2f
+            if (rx < size || ry < size) return
+            val radii = pts.map { hypot(it.first - cx, it.second - cy) }
+            val mean = radii.average().toFloat().coerceAtLeast(1f)
+            val deviation = kotlin.math.sqrt(radii.map { (it - mean) * (it - mean) }.average()).toFloat() / mean
+            if (deviation < 0.20f && w / h.coerceAtLeast(1f) in 0.72f..1.38f) {
+                val diameter = (w + h) / 4f
+                path.addOval(RectF(cx - diameter, cy - diameter, cx + diameter, cy + diameter), Path.Direction.CW)
+            } else if (deviation < 0.24f) {
+                path.addOval(RectF(minX, minY, maxX, maxY), Path.Direction.CW)
+            } else {
+                // Recognize a roughly rectangular/triangular closed gesture from its direction changes.
+                val corners = ArrayList<Pair<Float, Float>>()
+                val stride = (pts.size / 80).coerceAtLeast(1)
+                for (i in pts.indices step stride) {
+                    val prev = pts[(i - 2 + pts.size) % pts.size]
+                    val cur = pts[i]
+                    val next = pts[(i + 2) % pts.size]
+                    val ax = prev.first - cur.first; val ay = prev.second - cur.second
+                    val bx = next.first - cur.first; val by = next.second - cur.second
+                    val denom = (hypot(ax, ay) * hypot(bx, by)).coerceAtLeast(1f)
+                    val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1f, 1f)
+                    val angle = Math.toDegrees(kotlin.math.acos(cosine).toDouble())
+                    if (angle < 142.0) {
+                        if (corners.isEmpty() || hypot(cur.first - corners.last().first, cur.second - corners.last().second) > diag * 0.12f) corners.add(cur)
+                    }
                 }
-            }
-            // Merge a corner detected on both sides of the loop boundary.
-            if (corners.size > 1 && hypot(corners.first().first - corners.last().first, corners.first().second - corners.last().second) < diag * 0.18f) {
-                corners.removeAt(corners.lastIndex)
-            }
-            var polygonAccepted = false
-            if (corners.size in 3..4) {
-                val angles = corners.indices.map { i ->
-                    val a = corners[(i - 1 + corners.size) % corners.size]
-                    val b = corners[i]
-                    val c = corners[(i + 1) % corners.size]
-                    val ux = a.first - b.first; val uy = a.second - b.second
-                    val vx = c.first - b.first; val vy = c.second - b.second
-                    val d = (hypot(ux, uy) * hypot(vx, vy)).coerceAtLeast(1f)
-                    Math.toDegrees(kotlin.math.acos(((ux * vx + uy * vy) / d).coerceIn(-1f, 1f)).toDouble())
-                }
-                val sides = corners.indices.map { i ->
-                    val a = corners[i]; val b = corners[(i + 1) % corners.size]
-                    hypot(b.first - a.first, b.second - a.second)
-                }
-                val validAngles = if (corners.size == 4) angles.all { it in 48.0..132.0 } else angles.all { it in 25.0..150.0 }
-                val validSides = sides.all { it > diag * 0.12f }
-                if (validAngles && validSides) {
-                    path.moveTo(corners[0].first, corners[0].second)
-                    corners.drop(1).forEach { path.lineTo(it.first, it.second) }
-                    path.close()
-                    polygonAccepted = true
-                }
-            }
-            if (!polygonAccepted) {
-                // A few isolated direction changes can come from hand jitter on a
-                // circle/oval. Treat only a plausible 3- or 4-corner gesture as a
-                // polygon candidate; otherwise continue with round-shape detection.
-                if (corners.size in 3..4) return
-                val cx = (minX + maxX) / 2f; val cy = (minY + maxY) / 2f
-                val rx = w / 2f; val ry = h / 2f
-                if (rx < size || ry < size) return
-                val radii = pts.map { hypot(it.first - cx, it.second - cy) }
-                val mean = radii.average().toFloat().coerceAtLeast(1f)
-                val deviation = kotlin.math.sqrt(radii.map { (it - mean) * (it - mean) }.average()).toFloat() / mean
-                if (deviation < 0.20f && w / h.coerceAtLeast(1f) in 0.72f..1.38f) {
-                    val diameter = (w + h) / 4f
-                    path.addOval(RectF(cx - diameter, cy - diameter, cx + diameter, cy + diameter), Path.Direction.CW)
-                } else if (deviation < 0.24f) {
-                    path.addOval(RectF(minX, minY, maxX, maxY), Path.Direction.CW)
-                } else return
+                if (corners.size !in 3..4) return
+                path.moveTo(corners[0].first, corners[0].second)
+                corners.drop(1).forEach { path.lineTo(it.first, it.second) }
+                path.close()
             }
         }
         sb.eraseColor(0)

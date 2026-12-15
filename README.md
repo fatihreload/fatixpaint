@@ -51,12 +51,3 @@ ui/     Compose screens; EditorViewModel (brush engine, layers, animation, hybri
 
 ## Roadmap ideas
 Blend modes and masks, selection/transform tools, lazy frame loading.
-
-## Update: Professional Graphite + Multi Audio Tracks
-
-- Replaced the purple-heavy dark palette with graphite/slate surfaces, teal primary actions, blue secondary actions, and amber highlights.
-- The animation timeline now has a compact `Audio tracks` disclosure and a multi-select `Import audio` action.
-- Multiple audio files can be imported in one picker session. Each track stores its own name, volume, and start frame; tracks are saved in the `.fatixpaint` project and loaded back on reopen.
-- Animation preview starts the imported tracks together according to each track's start frame.
-- Backward compatibility is retained for projects that contain the previous single `audio` entry.
-- Current MP4 export pipeline still embeds only the first audio track. Additional tracks are preserved in the project but are not yet mixed into the exported MP4. The app reports this limitation after export rather than silently implying all tracks were included.

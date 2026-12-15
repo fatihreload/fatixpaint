@@ -18,15 +18,14 @@ class AnimInfo(
     var onionPrev: Int = 1,
     var onionNext: Int = 1,
     var onionOpacity: Float = 0.35f,
-    var audio: AudioClip? = null,
-    val audioTracks: MutableList<AudioClip> = mutableListOf<AudioClip>().apply { audio?.let { add(it) } }
+    var audio: AudioClip? = null
 )
 
 class ExportOpts(val format: String, val height: Int, val quality: Int)
 
 val FPS_PRESETS = listOf(12, 15, 24, 30, 60)
 
-class AudioClip(val name: String, val ext: String, val bytes: ByteArray, var volume: Float = 1f, var startFrame: Int = 0, val id: String = UUID.randomUUID().toString())
+class AudioClip(val name: String, val ext: String, val bytes: ByteArray, var volume: Float = 1f, var startFrame: Int = 0)
 
 class HybridInfo(
     var bakeTrackId: String? = null,

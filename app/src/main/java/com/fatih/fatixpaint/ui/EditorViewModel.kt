@@ -65,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -94,6 +95,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var opacity by mutableFloatStateOf(1f)
     var hardness by mutableFloatStateOf(0.6f)
     var stabilization by mutableFloatStateOf(0.3f)
+    var shapeCorrectionEnabled by mutableStateOf(false)
     var pressureEnabled by mutableStateOf(true)
     val recentColors = mutableStateListOf<Int>()
 
@@ -138,7 +140,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     onionPrev = a.onionPrev
                     onionNext = a.onionNext
                     onionOpacity = a.onionOpacity
-                    audioTracks.clear(); audioTracks.addAll(if (a.audioTracks.isNotEmpty()) a.audioTracks else listOfNotNull(a.audio))
+                    audio = a.audio
                     boundFrame = -1
                     bindFrame(a.current)
                 }
@@ -337,6 +339,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var strokeTarget: Bitmap? = null
     private var shapeSx = 0f
     private var shapeSy = 0f
+    private val strokePoints = ArrayList<Pair<Float, Float>>()
 
     fun beginStroke(x: Float, y: Float, p: Float, eraser: Boolean = false): Boolean {
         val d = doc ?: return false
@@ -375,6 +378,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         strokeActive = true
         lastX = x; lastY = y; lastP = p
         rawX = x; rawY = y; rawP = p
+        strokePoints.clear()
+        strokePoints.add(x to y)
         if (tool.isShape) {
             shapeSx = x; shapeSy = y
             revision++
@@ -396,6 +401,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         segment(lastX, lastY, lastP, nx, ny, np)
         lastX = nx; lastY = ny; lastP = np
         rawX = x; rawY = y; rawP = p
+        strokePoints.add(x to y)
         revision++
     }
 
@@ -454,11 +460,81 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         revision++
     }
 
+    /** Replace a hand-drawn stroke with a clean geometric primitive when confidence is high. */
+    private fun correctStrokeOverlay() {
+        val sb = strokeBitmap ?: return
+        val pts = strokePoints
+        if (pts.size < 5 || tool.isShape || tool == Tool.ERASER || tool == Tool.AIRBRUSH) return
+        val minX = pts.minOf { it.first }; val maxX = pts.maxOf { it.first }
+        val minY = pts.minOf { it.second }; val maxY = pts.maxOf { it.second }
+        val w = maxX - minX; val h = maxY - minY
+        val diag = hypot(w, h).coerceAtLeast(1f)
+        if (diag < size * 1.5f) return
+        val first = pts.first(); val last = pts.last()
+        val closeDist = hypot(last.first - first.first, last.second - first.second)
+        val closed = closeDist < diag * 0.22f && pts.size >= 12
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = this@EditorViewModel.color
+            style = Paint.Style.STROKE
+            strokeWidth = size.coerceAtLeast(1f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val path = Path()
+        if (!closed) {
+            // A line is accepted only when almost every sample stays close to its endpoint axis.
+            val dx = last.first - first.first; val dy = last.second - first.second
+            val len = hypot(dx, dy).coerceAtLeast(1f)
+            val maxDeviation = pts.maxOf { abs(dx * (first.second - it.second) - (first.first - it.first) * dy) / len }
+            if (maxDeviation <= (diag * 0.075f).coerceAtLeast(size * 0.8f)) {
+                path.moveTo(first.first, first.second); path.lineTo(last.first, last.second)
+            } else return
+        } else {
+            // Closed, round gestures become an ellipse; near-equal dimensions become a circle.
+            val cx = (minX + maxX) / 2f; val cy = (minY + maxY) / 2f
+            val rx = w / 2f; val ry = h / 2f
+            if (rx < size || ry < size) return
+            val radii = pts.map { hypot(it.first - cx, it.second - cy) }
+            val mean = radii.average().toFloat().coerceAtLeast(1f)
+            val deviation = kotlin.math.sqrt(radii.map { (it - mean) * (it - mean) }.average()).toFloat() / mean
+            if (deviation < 0.20f && w / h.coerceAtLeast(1f) in 0.72f..1.38f) {
+                val diameter = (w + h) / 4f
+                path.addOval(RectF(cx - diameter, cy - diameter, cx + diameter, cy + diameter), Path.Direction.CW)
+            } else if (deviation < 0.24f) {
+                path.addOval(RectF(minX, minY, maxX, maxY), Path.Direction.CW)
+            } else {
+                // Recognize a roughly rectangular/triangular closed gesture from its direction changes.
+                val corners = ArrayList<Pair<Float, Float>>()
+                val stride = (pts.size / 80).coerceAtLeast(1)
+                for (i in pts.indices step stride) {
+                    val prev = pts[(i - 2 + pts.size) % pts.size]
+                    val cur = pts[i]
+                    val next = pts[(i + 2) % pts.size]
+                    val ax = prev.first - cur.first; val ay = prev.second - cur.second
+                    val bx = next.first - cur.first; val by = next.second - cur.second
+                    val denom = (hypot(ax, ay) * hypot(bx, by)).coerceAtLeast(1f)
+                    val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1f, 1f)
+                    val angle = Math.toDegrees(kotlin.math.acos(cosine).toDouble())
+                    if (angle < 142.0) {
+                        if (corners.isEmpty() || hypot(cur.first - corners.last().first, cur.second - corners.last().second) > diag * 0.12f) corners.add(cur)
+                    }
+                }
+                if (corners.size !in 3..4) return
+                path.moveTo(corners[0].first, corners[0].second)
+                corners.drop(1).forEach { path.lineTo(it.first, it.second) }
+                path.close()
+            }
+        }
+        sb.eraseColor(0)
+        Canvas(sb).drawPath(path, paint)
+    }
+
     private fun overlayAlpha(): Float = opacity * profile(tool).composite
 
     fun endStroke() {
         if (!strokeActive) return
         if (!tool.isShape) segment(lastX, lastY, lastP, rawX, rawY, rawP)
+        if (shapeCorrectionEnabled && !strokeDirect && !strokeMask) correctStrokeOverlay()
         val layer = strokeLayer
         val base = undoBase
         if (layer != null && base != null) {
@@ -498,6 +574,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         strokeLayer = null
         undoBase = null
         targetCanvas = null
+        strokePoints.clear()
     }
 
     private fun restore(dst: Bitmap, src: Bitmap) {
@@ -836,7 +913,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 Frame(f.id, f.hold, m)
             } else Frame(f.id, f.hold, f.cels)
         }.toMutableList()
-        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity, null).also { it.audioTracks.addAll(audioTracks); it.audio = audioTracks.firstOrNull() }
+        return AnimInfo(fps, frames, boundFrame.coerceAtLeast(0), onionEnabled, onionPrev, onionNext, onionOpacity, audio)
     }
 
     fun frameHasContent(i: Int): Boolean {
@@ -963,9 +1040,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         flushCurrent()
         val frames = animFrames.toList()
         val fpsNow = fps
-        val exportAudio = audioTracks.firstOrNull()
-        val audioF = exportAudio?.let { audioFile(it) }
-        val audioStartUs = (exportAudio?.startFrame ?: 0).toLong() * 1_000_000L / fpsNow
+        val audioF = if (audio != null) audioFile() else null
+        val audioStartUs = (audio?.startFrame ?: 0).toLong() * 1_000_000L / fpsNow
         var audioWritten = false
         exportJob = viewModelScope.launch {
             exporting = true
@@ -1021,7 +1097,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         tmp.inputStream().use { it.copyTo(out) }
                     }
                 }
-                message = if (audioTracks.size > 1 && o.format == "mp4") "Animation exported. Current MP4 exporter embeds the first audio track only; other tracks remain saved in the project." else if (audioF != null && o.format == "mp4" && !audioWritten) "Animation exported (audio skipped: only AAC/M4A audio can be added to MP4)" else "Animation exported"
+                message = if (audioF != null && o.format == "mp4" && !audioWritten) "Animation exported (audio skipped: only AAC/M4A audio can be added to MP4)" else "Animation exported"
             } catch (e: CancellationException) {
                 message = "Export cancelled"
             } catch (t: Throwable) {
@@ -1298,15 +1374,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ================= Phase 8: thumbnails, audio, camera keys, live 3D preview =================
 
     val frameVer = mutableStateMapOf<String, Int>()
-    val audioTracks = mutableStateListOf<AudioClip>()
-    val audio: AudioClip? get() = audioTracks.firstOrNull()
     var thumbEpoch by mutableIntStateOf(0); private set
+    var audio by mutableStateOf<AudioClip?>(null); private set
     var keyTick by mutableIntStateOf(0); private set
     var livePreview by mutableStateOf(false); private set
     private var liveBitmap: Bitmap? = null
     private var liveJob: Job? = null
-    private val players = mutableMapOf<String, MediaPlayer>()
-    private val startedAudio = mutableSetOf<String>()
+    private var player: MediaPlayer? = null
+    private var audioStarted = false
 
     fun frameVersion(id: String): Int = frameVer[id] ?: 0
 
@@ -1339,119 +1414,105 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- audio -----
 
-    private fun audioFile(a: AudioClip): File {
-        val f = File(getApplication<Application>().cacheDir, "audio_${a.id}.${a.ext}")
+    private fun audioFile(): File? {
+        val a = audio ?: return null
+        val f = File(getApplication<Application>().cacheDir, "audio_cache.${a.ext}")
         if (!f.exists() || f.length() != a.bytes.size.toLong()) f.writeBytes(a.bytes)
         return f
     }
 
-    fun importAudio(uri: Uri) = importAudios(listOf(uri))
-
-    fun importAudios(uris: List<Uri>) {
-        if (!isAnim || busy() || uris.isEmpty()) return
+    fun importAudio(uri: Uri) {
+        if (!isAnim || busy()) return
         val cr = getApplication<Application>().contentResolver
+        val cache = getApplication<Application>().cacheDir
         viewModelScope.launch {
-            var added = 0
             try {
-                for (uri in uris) {
-                    val (bytes, name) = withContext(Dispatchers.IO) {
-                        val b = cr.openInputStream(uri).use { ins ->
-                            requireNotNull(ins) { "Cannot open the file" }
-                            ins.readBytes()
-                        }
-                        if (b.size > 25 * 1024 * 1024) throw IOException("$uri is larger than 25 MB")
-                        var nm = "audio"
-                        cr.query(uri, null, null, null, null)?.use { c ->
-                            val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (i >= 0 && c.moveToFirst()) nm = c.getString(i)
-                        }
-                        Pair(b, nm)
+                val (bytes, name) = withContext(Dispatchers.IO) {
+                    val b = cr.openInputStream(uri).use { ins ->
+                        requireNotNull(ins) { "Cannot open the file" }
+                        ins.readBytes()
                     }
-                    val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "m4a" }.take(5)
-                    val ok = withContext(Dispatchers.IO) {
-                        val f = File(getApplication<Application>().cacheDir, "audio_check_${System.nanoTime()}.$ext")
-                        f.writeBytes(bytes)
-                        try {
-                            val r = MediaMetadataRetriever()
-                            r.setDataSource(f.path)
-                            val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                            r.release()
-                            dur != null
-                        } catch (_: Throwable) { false } finally { f.delete() }
+                    if (b.size > 25 * 1024 * 1024) throw java.io.IOException("Audio file is larger than 25 MB")
+                    var nm = "audio"
+                    cr.query(uri, null, null, null, null)?.use { c ->
+                        val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && c.moveToFirst()) nm = c.getString(i)
                     }
-                    if (!ok) throw IOException("Audio format is not supported: $name")
-                    audioTracks.add(AudioClip(name, ext, bytes))
-                    added++
+                    Pair(b, nm)
                 }
+                val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "m4a" }.take(5)
+                val ok = withContext(Dispatchers.IO) {
+                    val f = File(cache, "audio_check.$ext")
+                    f.writeBytes(bytes)
+                    try {
+                        val r = MediaMetadataRetriever()
+                        r.setDataSource(f.path)
+                        val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        r.release()
+                        dur != null
+                    } catch (_: Throwable) {
+                        false
+                    } finally {
+                        f.delete()
+                    }
+                }
+                if (!ok) throw java.io.IOException("This audio format is not supported on this device")
+                audio = AudioClip(name, ext, bytes)
                 framesTick++
                 markDirty(false)
-                message = "$added audio track(s) added. Tracks can play together in preview."
+                message = "Audio added: $name (any playable format previews; MP4 export includes AAC/M4A only)"
             } catch (t: Throwable) {
-                if (added > 0) { framesTick++; markDirty(false) }
-                error = "Audio import stopped after $added file(s): ${t.message}"
+                error = "Audio import failed: ${t.message}"
             }
         }
     }
 
-    fun removeAudio(id: String) {
-        stopPlay()
-        audioTracks.removeAll { it.id == id }
-        framesTick++
-        markDirty(false)
-    }
-    fun setAudioVolume(id: String, v: Float) {
-        val a = audioTracks.firstOrNull { it.id == id } ?: return
-        a.volume = v.coerceIn(0f, 1f)
-        players[id]?.setVolume(a.volume, a.volume)
-        framesTick++
-        markDirty(false)
-    }
-    fun setAudioStart(id: String, f: Int) {
-        audioTracks.firstOrNull { it.id == id }?.startFrame = f.coerceAtLeast(0)
-        framesTick++
-        markDirty(false)
-    }
+    fun removeAudio() { stopPlay(); audio = null; framesTick++; markDirty(false) }
+    fun setAudioVolume(v: Float) { audio?.volume = v.coerceIn(0f, 1f); player?.setVolume(v, v); framesTick++; markDirty(false) }
+    fun setAudioStart(f: Int) { audio?.startFrame = f.coerceAtLeast(0); framesTick++; markDirty(false) }
 
     private fun prepareAudio() {
         releasePlayer()
-        audioTracks.forEach { a ->
-            try {
-                val mp = MediaPlayer()
-                mp.setDataSource(audioFile(a).path)
-                mp.prepare()
-                mp.setVolume(a.volume, a.volume)
-                players[a.id] = mp
-            } catch (t: Throwable) {
-                message = "Audio preview failed for ${a.name}: ${t.message}"
-            }
+        val a = audio ?: return
+        val f = audioFile() ?: return
+        try {
+            val mp = MediaPlayer()
+            mp.setDataSource(f.path)
+            mp.prepare()
+            mp.setVolume(a.volume, a.volume)
+            player = mp
+            audioStarted = false
+        } catch (t: Throwable) {
+            message = "Audio preview failed: ${t.message}"
+            releasePlayer()
         }
     }
 
     private fun syncAudio(frameIdx: Int) {
+        val a = audio ?: return
+        val mp = player ?: return
+        if (audioStarted) return
         val tlMs = animFrames.take(frameIdx).sumOf { it.hold }.toLong() * 1000L / fps
-        audioTracks.forEach { a ->
-            val mp = players[a.id] ?: return@forEach
-            if (a.id in startedAudio) return@forEach
-            val startMs = a.startFrame.toLong() * 1000L / fps
-            if (tlMs >= startMs) {
-                try {
-                    mp.seekTo((tlMs - startMs).toInt())
-                    mp.start()
-                    startedAudio.add(a.id)
-                } catch (_: Throwable) { }
+        val startMs = a.startFrame.toLong() * 1000L / fps
+        if (tlMs >= startMs) {
+            try {
+                mp.seekTo((tlMs - startMs).toInt())
+                mp.start()
+                audioStarted = true
+            } catch (_: Throwable) {
             }
         }
     }
 
     private fun restartAudio() {
-        players.values.forEach { try { it.pause(); it.seekTo(0) } catch (_: Throwable) {} }
-        startedAudio.clear()
+        try { player?.pause() } catch (_: Throwable) {}
+        audioStarted = false
     }
 
     private fun releasePlayer() {
-        players.values.forEach { try { it.release() } catch (_: Throwable) {} }
-        players.clear()
-        startedAudio.clear()
+        try { player?.release() } catch (_: Throwable) {}
+        player = null
+        audioStarted = false
     }
 
     // ----- camera keys (hybrid) -----

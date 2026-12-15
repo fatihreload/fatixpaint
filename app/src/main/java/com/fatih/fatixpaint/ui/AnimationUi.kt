@@ -20,14 +20,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -35,8 +33,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -58,9 +54,8 @@ import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.FPS_PRESETS
 import com.fatih.fatixpaint.data.Mp4Support
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage: () -> Unit, onPickImageSequence: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
+fun AnimTimeline(vm: EditorViewModel, onPickAudio: () -> Unit, onPickFrameImage: () -> Unit, onPickBackground: () -> Unit, onRemoveBackground: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val tick = vm.framesTick
     @Suppress("UNUSED_VARIABLE") val revision = vm.revision
     val hasBackgroundImage = vm.doc?.backgroundBitmap != null
@@ -68,8 +63,6 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
     var showOnion by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var cellW by remember { mutableIntStateOf(68) }
-    var showAudioTracks by remember { mutableStateOf(false) }
-    var expandedAudioId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     LaunchedEffect(vm.currentFrame) {
         if (vm.currentFrame in frames.indices) listState.animateScrollToItem(vm.currentFrame)
@@ -126,86 +119,26 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
             TextButton(onClick = { vm.changeHold(-1) }) { Text("Hold −") }
             TextButton(onClick = { vm.changeHold(1) }) { Text("Hold +") }
         }
-        val tracks = vm.audioTracks.toList()
-        // Fixed two-column action grid: six actions stay visible without horizontal scrolling.
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        val a = vm.audio
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Keep related actions paired in the same row: audio/audio, image/image, background/remove.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPickAudios, modifier = Modifier.weight(1f)) {
-                    Text("♫ Import audio", maxLines = 1)
-                }
-                OutlinedButton(onClick = { showAudioTracks = true }, modifier = Modifier.weight(1f)) {
-                    Text("♫ Audio track (${tracks.size})", maxLines = 1)
-                }
+            if (a == null) {
+                OutlinedButton(onClick = onPickAudio) { Text("♪ Add audio…") }
+            } else {
+                Text("♪ ${a.name}", style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onPickAudio) { Text("Replace") }
+                TextButton(onClick = { vm.removeAudio() }) { Text("Remove") }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPickFrameImage, modifier = Modifier.weight(1f)) {
-                    Text("Image → Frame", maxLines = 1)
-                }
-                OutlinedButton(onClick = onPickImageSequence, modifier = Modifier.weight(1f)) {
-                    Text("Import many images", maxLines = 1)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPickBackground, modifier = Modifier.weight(1f)) {
-                    Text(if (hasBackgroundImage) "Replace background" else "Background", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onRemoveBackground,
-                    enabled = hasBackgroundImage,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Remove background", maxLines = 1)
-                }
-            }
+            OutlinedButton(onClick = onPickFrameImage) { Text("Image → Frame") }
+            OutlinedButton(onClick = onPickBackground) { Text(if (hasBackgroundImage) "Replace BG" else "Background") }
+            if (hasBackgroundImage) OutlinedButton(onClick = onRemoveBackground) { Text("Remove BG") }
         }
-        // Audio controls float above the editor; they never consume canvas/timeline height.
-        if (showAudioTracks) {
-            ModalBottomSheet(onDismissRequest = { showAudioTracks = false }) {
-                // Keep the audio manager deliberately compact: adding tracks must not
-                // turn the sheet into a full-screen panel or hide the canvas preview.
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 280.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Audio tracks (${tracks.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = onPickAudios) { Text("＋ Add") }
-                    }
-                    if (tracks.isEmpty()) {
-                        Text("No audio imported yet.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
-                    }
-                    tracks.forEachIndexed { index, track ->
-                        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    expandedAudioId = if (expandedAudioId == track.id) null else track.id
-                                }.padding(vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(if (expandedAudioId == track.id) "▾" else "▸", Modifier.padding(end = 7.dp), color = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f)) {
-                                    Text("♪ ${index + 1}. ${track.name}", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    Text("Vol ${(track.volume * 100).toInt()}% · Frame ${track.startFrame + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                TextButton(onClick = { vm.removeAudio(track.id); if (expandedAudioId == track.id) expandedAudioId = null }) { Text("Remove") }
-                            }
-                            if (expandedAudioId == track.id) {
-                                Column(Modifier.padding(start = 18.dp, end = 4.dp, bottom = 6.dp)) {
-                                    LabeledSlider("Volume", track.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(track.id, it) }
-                                    LabeledSlider("Start", track.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(track.id, it.toInt()) }
-                                }
-                            }
-                        }
-                    }
-                    OutlinedButton(onClick = onPickAudios, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) { Text("＋ Import more audio") }
-                }
-            }
+        if (a != null) {
+            LabeledSlider("Volume", a.volume, 0f, 1f, { "${(it * 100).toInt()}%" }) { vm.setAudioVolume(it) }
+            LabeledSlider("Start", a.startFrame.toFloat(), 0f, maxOf(1, frames.size - 1).toFloat(), { "f ${it.toInt() + 1}" }) { vm.setAudioStart(it.toInt()) }
         }
     }
     if (showOnion) OnionDialog(vm) { showOnion = false }

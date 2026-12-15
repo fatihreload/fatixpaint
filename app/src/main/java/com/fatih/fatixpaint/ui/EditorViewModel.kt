@@ -503,7 +503,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val denom = (hypot(ax, ay) * hypot(bx, by)).coerceAtLeast(1f)
                 val cosine = ((ax * bx + ay * by) / denom).coerceIn(-1f, 1f)
                 val angle = Math.toDegrees(kotlin.math.acos(cosine).toDouble())
-                if (angle < 142.0 && (corners.isEmpty() || hypot(cur.first - corners.last().first, cur.second - corners.last().second) > diag * 0.10f)) {
+                if (angle < 118.0 && (corners.isEmpty() || hypot(cur.first - corners.last().first, cur.second - corners.last().second) > diag * 0.10f)) {
                     corners.add(cur)
                 }
             }
@@ -536,8 +536,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (!polygonAccepted) {
-                // Only smooth, corner-free closed gestures are eligible for circle/oval.
-                if (corners.isNotEmpty()) return
+                // A few isolated direction changes can come from hand jitter on a
+                // circle/oval. Treat only a plausible 3- or 4-corner gesture as a
+                // polygon candidate; otherwise continue with round-shape detection.
+                if (corners.size in 3..4) return
                 val cx = (minX + maxX) / 2f; val cy = (minY + maxY) / 2f
                 val rx = w / 2f; val ry = h / 2f
                 if (rx < size || ry < size) return

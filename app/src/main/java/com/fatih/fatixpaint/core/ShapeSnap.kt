@@ -63,7 +63,7 @@ object ShapeSnap {
         var ry = (v.maxOf { it } - v.minOf { it }) / 2
         val cu = (u.maxOf { it } + u.minOf { it }) / 2
         val cv = (v.maxOf { it } + v.minOf { it }) / 2
-        val circle = min(rx, ry) / max(rx, ry) > 0.82f
+        val circle = min(rx, ry) / max(rx, ry) > 0.75f
         if (circle) { rx = (rx + ry) / 2; ry = rx }
         val out = (0..96).map {
             val t = (2 * PI * it / 96).toFloat()

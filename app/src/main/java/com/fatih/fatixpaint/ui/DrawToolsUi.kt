@@ -31,7 +31,7 @@ fun ToolOptions(vm: EditorViewModel, showSelection: Boolean = true) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (vm.tool.paints && !vm.tool.isShape && vm.tool != Tool.ERASER) {
-                FilterChip(selected = vm.autoShape, onClick = { vm.autoShape = !vm.autoShape }, label = { Text("Auto shape") })
+                FilterChip(selected = vm.autoShape, onClick = { vm.autoShape = !vm.autoShape }, label = { Text(if (vm.autoShape) "Auto shape: ON" else "Auto shape: OFF") })
             }
             Text("Symmetry", style = MaterialTheme.typography.labelMedium)
             listOf(0 to "Off", 1 to "↔", 2 to "↕", 3 to "✛").forEach { (v, l) ->

@@ -172,7 +172,7 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
                     Modifier.fillMaxWidth()
                         .heightIn(max = 280.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 48.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Audio tracks (${tracks.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

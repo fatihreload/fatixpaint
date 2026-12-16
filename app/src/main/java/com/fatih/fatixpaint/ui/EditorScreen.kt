@@ -233,7 +233,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         ModalBottomSheet(onDismissRequest = { showToolPanel = false }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 56.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(activeToolGroup, style = MaterialTheme.typography.titleLarge)
@@ -526,7 +526,7 @@ private fun LayersSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
         var renameText by remember { mutableStateOf("") }
         var deleteIdx by remember { mutableStateOf(-1) }
 
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 56.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Layers (${layers.size}/${vm.maxLayers})", style = MaterialTheme.typography.titleMedium)
                 Button(onClick = { vm.addLayer() }) { Text("+ Layer") }

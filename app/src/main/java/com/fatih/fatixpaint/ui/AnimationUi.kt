@@ -78,7 +78,8 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
     val epoch = vm.thumbEpoch
     Column(
         Modifier.fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
+            .padding(horizontal = 10.dp)
+            .comic(Color.White, 20.dp)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

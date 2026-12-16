@@ -1,5 +1,7 @@
 package com.fatih.fatixpaint.ui
 
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.clip
 import android.graphics.Color as AColor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -177,11 +179,12 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(vm.projectName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = { IconButton(onClick = { exit() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                title = { Text(vm.projectName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, color = FxInk, modifier = Modifier.padding(horizontal = 6.dp).comic(FxHotPink).padding(horizontal = 12.dp, vertical = 8.dp)) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = FxYellow),
+                navigationIcon = { IconButton(onClick = { exit() }, modifier = Modifier.padding(start = 8.dp).size(40.dp).comic(Color.White)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    TextButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
-                    TextButton(onClick = { vm.redo() }, enabled = vm.canRedo) { Text("Redo") }
+                    TextButton(modifier = Modifier.padding(end = 6.dp).comic(Color.White), onClick = { vm.undo() }, enabled = vm.canUndo) { Text("Undo") }
+                    TextButton(modifier = Modifier.padding(end = 6.dp).comic(Color.White), onClick = { vm.redo() }, enabled = vm.canRedo) { Text("Redo") }
                     TextButton(onClick = { showCanvasGuides = !showCanvasGuides }) { Text(if (showCanvasGuides) "Guides · On" else "Guides") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
@@ -202,7 +205,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             // The canvas keeps its allocated size. Tool controls are shown as an overlay sheet.
-            Box(Modifier.weight(1f).fillMaxWidth()) { PaintCanvas(vm, showCanvasGuides) }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(10.dp).comic(Color.White).padding(4.dp).clip(RoundedCornerShape(10.dp))) { PaintCanvas(vm, showCanvasGuides) }
             if (vm.isAnim) AnimTimeline(
                 vm,
                 onPickAudios = { audioPicker.launch(arrayOf("audio/*")) },
@@ -214,7 +217,7 @@ fun EditorScreen(projectId: String, session: Int, onExit: () -> Unit) {
             // Compact group navigation is always anchored at the bottom; details open above it.
             val groups = listOf("Draw", "Shapes", "Select", "Fill & Text", "Color", "Layers")
             Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 6.dp)
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp).comic(Color.White, 20.dp).padding(horizontal = 8.dp, vertical = 6.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fatih.fatixpaint.core.ExportOpts
 import com.fatih.fatixpaint.core.FPS_PRESETS
+import com.fatih.fatixpaint.core.Sfx
 import com.fatih.fatixpaint.data.Mp4Support
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -177,6 +178,12 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
                         Text("Audio tracks (${tracks.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = onPickAudios) { Text("＋ Add") }
                     }
+                    Text("Sound effects · added at frame ${vm.currentFrame + 1}", style = MaterialTheme.typography.labelSmall)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Sfx.values().forEach { sfx ->
+                            OutlinedButton(onClick = { vm.addSfx(sfx) }) { Text(sfx.label) }
+                        }
+                    }
                     if (tracks.isEmpty()) {
                         Text("No audio imported yet.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
@@ -193,6 +200,7 @@ fun AnimTimeline(vm: EditorViewModel, onPickAudios: () -> Unit, onPickFrameImage
                                     Text("♪ ${index + 1}. ${track.name}", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     Text("Vol ${(track.volume * 100).toInt()}% · Frame ${track.startFrame + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                TextButton(onClick = { vm.duplicateAudio(track.id) }) { Text("Duplicate") }
                                 TextButton(onClick = { vm.removeAudio(track.id); if (expandedAudioId == track.id) expandedAudioId = null }) { Text("Remove") }
                             }
                             if (expandedAudioId == track.id) {

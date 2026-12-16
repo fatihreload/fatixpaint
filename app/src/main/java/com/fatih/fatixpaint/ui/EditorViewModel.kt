@@ -32,6 +32,7 @@ import com.fatih.fatixpaint.core.AnimInfo
 import com.fatih.fatixpaint.core.BlendMode
 import com.fatih.fatixpaint.core.LayerRender
 import com.fatih.fatixpaint.core.AudioClip
+import com.fatih.fatixpaint.core.Sfx
 import com.fatih.fatixpaint.core.Clip
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -1391,6 +1392,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 error = "Audio import stopped after $added file(s): ${t.message}"
             }
         }
+    }
+
+    /** Copies a track; the copy starts at the current frame so a sound can be repeated on the timeline. */
+    fun duplicateAudio(id: String) {
+        if (!isAnim || busy()) return
+        val i = audioTracks.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val a = audioTracks[i]
+        audioTracks.add(i + 1, AudioClip(a.name, a.ext, a.bytes, a.volume, currentFrame))
+        framesTick++
+        markDirty(false)
+        message = "Audio duplicated at frame ${currentFrame + 1}"
+    }
+
+    /** Adds a built-in sound effect as a normal track starting at the current frame. */
+    fun addSfx(sfx: Sfx) {
+        if (!isAnim || busy()) return
+        audioTracks.add(AudioClip(sfx.label, "wav", sfx.wav(), 1f, currentFrame))
+        framesTick++
+        markDirty(false)
+        message = "${sfx.label} added at frame ${currentFrame + 1}"
     }
 
     fun removeAudio(id: String) {

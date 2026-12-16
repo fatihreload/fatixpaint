@@ -33,6 +33,7 @@ import com.fatih.fatixpaint.core.BlendMode
 import com.fatih.fatixpaint.core.LayerRender
 import com.fatih.fatixpaint.core.AudioClip
 import com.fatih.fatixpaint.core.Sfx
+import com.fatih.fatixpaint.core.ShapeSnap
 import com.fatih.fatixpaint.core.Clip
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -246,6 +247,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var undoBase: Bitmap? = null
     private var savedTool: Tool? = null
     var strokeActive = false; private set
+    var autoShape by mutableStateOf(false)
+    private val strokePoints = ArrayList<ShapeSnap.P>()
+    private var pressureSum = 0f
     private var lastX = 0f; private var lastY = 0f; private var lastP = 1f
     private var rawX = 0f; private var rawY = 0f; private var rawP = 1f
     private var toNext = 0f
@@ -381,6 +385,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             revision++
             return true
         }
+        strokePoints.clear()
+        strokePoints.add(ShapeSnap.P(x, y))
+        pressureSum = p
         stamp(x, y, p)
         toNext = step()
         revision++
@@ -390,6 +397,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun strokeTo(x: Float, y: Float, p: Float) {
         if (!strokeActive) return
         if (tool.isShape) { shapeTo(x, y); return }
+        strokePoints.add(ShapeSnap.P(x, y))
+        pressureSum += p
         val k = 1f - stabilization.coerceIn(0f, 0.92f)
         val nx = lastX + (x - lastX) * k
         val ny = lastY + (y - lastY) * k
@@ -460,6 +469,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun endStroke() {
         if (!strokeActive) return
         if (!tool.isShape) segment(lastX, lastY, lastP, rawX, rawY, rawP)
+        if (autoShape && !tool.isShape && !strokeDirect) snapStroke()
         val layer = strokeLayer
         val base = undoBase
         if (layer != null && base != null) {
@@ -476,6 +486,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         clearStrokeState()
         markDirty()
         revision++
+    }
+
+    /** Replaces the freehand stroke (still in the stroke buffer) with the recognised shape. */
+    private fun snapStroke() {
+        val shape = ShapeSnap.recognize(strokePoints) ?: return
+        val buffer = strokeBitmap ?: return
+        buffer.eraseColor(0)
+        val p = pressureSum / strokePoints.size
+        toNext = 0f
+        for (i in 1 until shape.points.size) {
+            val a = shape.points[i - 1]
+            val b = shape.points[i]
+            segment(a.x, a.y, p, b.x, b.y, p)
+        }
+        shape.points.last().let { stamp(it.x, it.y, p) }
+        message = "Auto shape: ${shape.name}"
     }
 
     fun cancelStroke() {

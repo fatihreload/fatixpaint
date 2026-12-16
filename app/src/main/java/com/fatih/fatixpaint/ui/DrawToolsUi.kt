@@ -30,6 +30,9 @@ fun ToolOptions(vm: EditorViewModel, showSelection: Boolean = true) {
             Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (vm.tool.paints && !vm.tool.isShape && vm.tool != Tool.ERASER) {
+                FilterChip(selected = vm.autoShape, onClick = { vm.autoShape = !vm.autoShape }, label = { Text("Auto shape") })
+            }
             Text("Symmetry", style = MaterialTheme.typography.labelMedium)
             listOf(0 to "Off", 1 to "↔", 2 to "↕", 3 to "✛").forEach { (v, l) ->
                 FilterChip(selected = vm.symmetry == v, onClick = { vm.changeSymmetry(v) }, label = { Text(l) })
